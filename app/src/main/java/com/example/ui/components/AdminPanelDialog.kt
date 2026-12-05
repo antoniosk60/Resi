@@ -77,6 +77,7 @@ fun AdminPanelDialog(
     tardinessCount: Int,
     visitsCount: Int,
     auditLogsCount: Int,
+    adminsCount: Int,
     capturistasCount: Int,
     isExportingPdf: Boolean,
     onExportTardinessPdf: () -> Unit,
@@ -293,7 +294,7 @@ fun AdminPanelDialog(
                             Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Gestionar Cuentas Google (1 Admin + $capturistasCount/5 Capturistas)",
+                                text = "Gestionar Cuentas Google ($adminsCount/3 Admins + $capturistasCount/5 Capturistas)",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

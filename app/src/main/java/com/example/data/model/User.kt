@@ -7,6 +7,9 @@ enum class UserRole(val displayName: String) {
 
 object AccessPolicy {
     const val ADMIN_EMAIL = "angelfernandoantonioflores4@gmail.com"
+    const val MAX_ADDITIONAL_ADMINS = 2
+    const val MAX_TOTAL_ADMINS = 1 + MAX_ADDITIONAL_ADMINS
+    val ADDITIONAL_ADMIN_SLOTS = listOf("admin_1", "admin_2")
     const val MAX_CAPTURISTAS = 5
     val CAPTURISTA_SLOTS = listOf("1", "2", "3", "4", "5")
 }

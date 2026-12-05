@@ -131,7 +131,7 @@ class FirebaseAuthManager(
     }
 
     /**
-     * Real-time stream of authorized Google accounts (only active for the 1 Administrador).
+     * Real-time stream of authorized Google accounts (only active for Administradores).
      */
     val authorizedAccountsFlow: Flow<List<AuthorizedAccount>> = callbackFlow {
         if (auth.currentUser == null) {
@@ -322,8 +322,8 @@ class FirebaseAuthManager(
     }
 
     /**
-     * Serialized verification of whether the signed-in Google account is the 1 Administrador
-     * or one of the max 5 Capturistas authorized in Firestore.
+     * Serialized verification of whether the signed-in Google account is one of the
+     * up to 3 Administradores (1 principal + 2 adicionales) or up to 5 Capturistas authorized in Firestore.
      */
     private suspend fun verifyAndSyncAuthorizedUser(user: FirebaseUser) = verifyMutex.withLock {
         if (auth.currentUser?.uid != user.uid) return@withLock
@@ -407,15 +407,20 @@ class FirebaseAuthManager(
                 return@withLock
             }
 
-            // Non-admin Google accounts must be pre-authorized as one of the 5 Capturistas
+            // Additional Admins and Capturistas must be pre-authorized in Firestore
             val snapshot = getDocumentResilient(docRef)
             val roleStr = snapshot?.getString("role")
             val slotId = snapshot?.getString("slotId") ?: ""
 
-            if (snapshot != null && snapshot.exists() &&
+            val isAdditionalAdmin = snapshot != null && snapshot.exists() &&
+                roleStr == UserRole.ADMINISTRADOR.name &&
+                slotId in AccessPolicy.ADDITIONAL_ADMIN_SLOTS
+
+            val isAuthorizedCapturista = snapshot != null && snapshot.exists() &&
                 roleStr == UserRole.CAPTURISTA.name &&
                 slotId in AccessPolicy.CAPTURISTA_SLOTS
-            ) {
+
+            if (isAdditionalAdmin || isAuthorizedCapturista) {
                 // Non-blocking session metadata refresh (does not freeze offline logins)
                 docRef.update(
                     mapOf(
@@ -425,14 +430,15 @@ class FirebaseAuthManager(
                         "lastActiveMillis" to now
                     )
                 ).addOnFailureListener { err ->
-                    Log.w(tag, "Non-critical capturista metadata update deferred: ${err.message}")
+                    Log.w(tag, "Non-critical user metadata update deferred: ${err.message}")
                 }
 
+                val resolvedRole = if (isAdditionalAdmin) UserRole.ADMINISTRADOR else UserRole.CAPTURISTA
                 val appUser = AppUser(
                     id = user.uid,
                     name = displayName,
                     email = email,
-                    role = UserRole.CAPTURISTA
+                    role = resolvedRole
                 )
                 _currentUser.value = appUser
                 _authSessionState.value = AuthSessionState.Authorized(appUser, user)
@@ -440,7 +446,7 @@ class FirebaseAuthManager(
                 _currentUser.value = null
                 _authSessionState.value = AuthSessionState.Unauthorized(
                     email = email,
-                    reason = "La cuenta $email no está autorizada. Solo tienen acceso 1 Administrador y hasta 5 Capturistas registrados."
+                    reason = "La cuenta $email no está autorizada. Solo tienen acceso hasta ${AccessPolicy.MAX_TOTAL_ADMINS} Administradores y hasta ${AccessPolicy.MAX_CAPTURISTAS} Capturistas registrados."
                 )
             }
         } catch (e: CancellationException) {
@@ -466,46 +472,80 @@ class FirebaseAuthManager(
     }
 
     /**
-     * Adds a Capturista Google email into one of the 5 fixed slots (Admin only).
+     * Adds an additional Administrador Google email into one of the 2 fixed admin slots (Admin only).
+     */
+    suspend fun addAdminAccount(rawEmail: String, rawDisplayName: String): Result<String> {
+        return addAuthorizedAccount(rawEmail, rawDisplayName, UserRole.ADMINISTRADOR)
+    }
+
+    /**
+     * Adds a Capturista Google email into one of the 5 fixed capturista slots (Admin only).
      */
     suspend fun addCapturistaAccount(rawEmail: String, rawDisplayName: String): Result<String> {
+        return addAuthorizedAccount(rawEmail, rawDisplayName, UserRole.CAPTURISTA)
+    }
+
+    private suspend fun addAuthorizedAccount(
+        rawEmail: String,
+        rawDisplayName: String,
+        role: UserRole
+    ): Result<String> {
         val current = _currentUser.value
         if (current == null || !current.isAdmin) {
-            return Result.failure(IllegalStateException("Solo el Administrador puede autorizar Capturistas."))
+            return Result.failure(IllegalStateException("Solo un Administrador puede autorizar cuentas."))
         }
 
         val email = rawEmail.trim().lowercase()
-        if (!EMAIL_REGEX.matches(email)) {
+        if (!EMAIL_REGEX.matches(email) || email.length > 160) {
             return Result.failure(IllegalArgumentException("Ingresa un correo de Google válido."))
         }
         if (email == AccessPolicy.ADMIN_EMAIL) {
-            return Result.failure(IllegalArgumentException("Este correo ya corresponde al Administrador único."))
+            return Result.failure(IllegalArgumentException("Este correo ya corresponde al Administrador principal."))
         }
 
         val displayName = rawDisplayName.trim().ifBlank {
             email.substringBefore("@").replaceFirstChar { it.uppercase() }
         }.take(120)
 
+        val slotsCollection = if (role == UserRole.ADMINISTRADOR) "admin_slots" else "capturista_slots"
+        val availableSlotPool = if (role == UserRole.ADMINISTRADOR) {
+            AccessPolicy.ADDITIONAL_ADMIN_SLOTS
+        } else {
+            AccessPolicy.CAPTURISTA_SLOTS
+        }
+
         return try {
             val existingUser = withTimeout(10_000L) {
                 firestore.collection("authorized_users").document(email).get().await()
             }
             if (existingUser.exists()) {
-                return Result.failure(IllegalStateException("La cuenta $email ya se encuentra autorizada."))
+                val existingRole = existingUser.getString("role") ?: "usuario"
+                return Result.failure(
+                    IllegalStateException(
+                        "La cuenta $email ya se encuentra autorizada ($existingRole). Elimínala primero si deseas cambiar su rol."
+                    )
+                )
             }
 
             val slotsSnapshot = withTimeout(10_000L) {
-                firestore.collection("capturista_slots").get().await()
+                firestore.collection(slotsCollection).get().await()
             }
             val occupiedSlots = slotsSnapshot.documents.map { it.id }.toSet()
-            val freeSlot = AccessPolicy.CAPTURISTA_SLOTS.firstOrNull { it !in occupiedSlots }
+            val freeSlot = availableSlotPool.firstOrNull { it !in occupiedSlots }
                 ?: return Result.failure(
-                    IllegalStateException("Límite alcanzado: solo se permiten ${AccessPolicy.MAX_CAPTURISTAS} Capturistas autorizados.")
+                    IllegalStateException(
+                        if (role == UserRole.ADMINISTRADOR) {
+                            "Límite alcanzado: solo se permiten ${AccessPolicy.MAX_ADDITIONAL_ADMINS} Administradores adicionales (${AccessPolicy.MAX_TOTAL_ADMINS} en total)."
+                        } else {
+                            "Límite alcanzado: solo se permiten ${AccessPolicy.MAX_CAPTURISTAS} Capturistas autorizados."
+                        }
+                    )
                 )
 
             val now = System.currentTimeMillis()
+            val addedByEmail = current.email.trim().lowercase().ifBlank { AccessPolicy.ADMIN_EMAIL }.take(160)
             val batch = firestore.batch()
-            val slotRef = firestore.collection("capturista_slots").document(freeSlot)
+            val slotRef = firestore.collection(slotsCollection).document(freeSlot)
             val userRef = firestore.collection("authorized_users").document(email)
 
             batch.set(
@@ -521,11 +561,11 @@ class FirebaseAuthManager(
                 mapOf(
                     "email" to email,
                     "displayName" to displayName,
-                    "role" to UserRole.CAPTURISTA.name,
+                    "role" to role.name,
                     "slotId" to freeSlot,
                     "uid" to "",
                     "photoUrl" to "",
-                    "addedBy" to AccessPolicy.ADMIN_EMAIL,
+                    "addedBy" to addedByEmail,
                     "addedAtMillis" to now,
                     "lastActiveMillis" to 0L
                 )
@@ -549,23 +589,31 @@ class FirebaseAuthManager(
     }
 
     /**
-     * Revokes a Capturista Google email and frees its slot (Admin only).
+     * Revokes a Capturista or additional Administrador Google email and frees its slot (Admin only).
      */
-    suspend fun removeCapturistaAccount(account: AuthorizedAccount): Result<Unit> {
+    suspend fun removeAuthorizedAccount(account: AuthorizedAccount): Result<Unit> {
         val current = _currentUser.value
         if (current == null || !current.isAdmin) {
-            return Result.failure(IllegalStateException("Solo el Administrador puede revocar accesos."))
+            return Result.failure(IllegalStateException("Solo un Administrador puede revocar accesos."))
         }
         val normalizedEmail = account.email.trim().lowercase()
-        if (normalizedEmail == AccessPolicy.ADMIN_EMAIL || account.role == UserRole.ADMINISTRADOR) {
-            return Result.failure(IllegalArgumentException("La cuenta del Administrador único no puede eliminarse."))
+        if (normalizedEmail == AccessPolicy.ADMIN_EMAIL || account.slotId == "0") {
+            return Result.failure(IllegalArgumentException("La cuenta del Administrador principal no puede eliminarse."))
+        }
+        if (normalizedEmail == current.email.trim().lowercase()) {
+            return Result.failure(IllegalArgumentException("No puedes revocar tu propia cuenta mientras tienes la sesión activa."))
         }
 
         return try {
             val batch = firestore.batch()
             batch.delete(firestore.collection("authorized_users").document(normalizedEmail))
-            if (account.slotId in AccessPolicy.CAPTURISTA_SLOTS) {
-                batch.delete(firestore.collection("capturista_slots").document(account.slotId))
+            when {
+                account.slotId in AccessPolicy.ADDITIONAL_ADMIN_SLOTS -> {
+                    batch.delete(firestore.collection("admin_slots").document(account.slotId))
+                }
+                account.slotId in AccessPolicy.CAPTURISTA_SLOTS -> {
+                    batch.delete(firestore.collection("capturista_slots").document(account.slotId))
+                }
             }
             withTimeout(10_000L) {
                 batch.commit().await()
@@ -584,6 +632,9 @@ class FirebaseAuthManager(
             )
         }
     }
+
+    suspend fun removeCapturistaAccount(account: AuthorizedAccount): Result<Unit> =
+        removeAuthorizedAccount(account)
 
     fun signOut() {
         scope.launch {

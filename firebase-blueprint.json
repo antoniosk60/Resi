@@ -2,7 +2,7 @@
   "entities": {
     "AuthorizedUser": {
       "collection": "authorized_users",
-      "description": "Google account whitelist capped at 1 Administrador and up to 5 Capturistas.",
+      "description": "Google account whitelist capped at 3 Administradores (1 primary + up to 2 additional) and up to 5 Capturistas.",
       "fields": {
         "email": { "type": "string" },
         "displayName": { "type": "string" },
@@ -13,6 +13,15 @@
         "addedBy": { "type": "string" },
         "addedAtMillis": { "type": "number" },
         "lastActiveMillis": { "type": "number" }
+      }
+    },
+    "AdminSlot": {
+      "collection": "admin_slots",
+      "description": "Fixed slots 'admin_1' and 'admin_2' enforcing the hard cap of 2 additional Administrador Google accounts alongside the primary Administrador.",
+      "fields": {
+        "email": { "type": "string" },
+        "slotId": { "type": "string" },
+        "assignedAtMillis": { "type": "number" }
       }
     },
     "CapturistaSlot": {

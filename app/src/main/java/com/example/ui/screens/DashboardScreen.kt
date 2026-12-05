@@ -99,6 +99,10 @@ fun DashboardScreen(
     val totalResidents = residents.size
     val morosos = residents.filter { it.isMoroso }
     val solventes = residents.filter { !it.isMoroso && it.resident.isActive }
+    val adminsCount = maxOf(
+        1,
+        authorizedAccounts.count { it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+    )
     val capturistasCount = authorizedAccounts.count { !it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
 
     val greenAccent = if (isDark) StatusSolventeGreenDark else StatusSolventeGreen
@@ -193,7 +197,7 @@ fun DashboardScreen(
                             ) {
                                 Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Accesos ($capturistasCount/5)", fontSize = 10.5.sp)
+                                Text("Accesos ($adminsCount/3 • $capturistasCount/5)", fontSize = 10.5.sp)
                             }
                         }
                     }

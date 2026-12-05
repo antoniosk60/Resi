@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,8 +30,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -214,24 +217,37 @@ fun StatCard(
 }
 
 /**
- * Admin-only dialog to manage the 5 Capturista Google accounts alongside the 1 fixed Admin account.
- * Replaces the old profile/role switcher.
+ * Admin-only dialog to manage up to 2 additional Administradores (same permissions as primary)
+ * and up to 5 Capturistas Google accounts.
  */
 @Composable
 fun AuthorizedAccountsDialog(
     accounts: List<AuthorizedAccount>,
+    currentUserEmail: String,
     isSaving: Boolean,
+    onAddAdmin: (email: String, displayName: String) -> Unit,
     onAddCapturista: (email: String, displayName: String) -> Unit,
-    onRemoveCapturista: (AuthorizedAccount) -> Unit,
+    onRemoveAccount: (AuthorizedAccount) -> Unit,
     onDismiss: () -> Unit
 ) {
     var emailInput by remember { mutableStateOf("") }
     var nameInput by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(UserRole.CAPTURISTA) }
 
+    val additionalAdmins = remember(accounts) {
+        accounts.filter {
+            it.role == UserRole.ADMINISTRADOR &&
+                !it.email.equals(AccessPolicy.ADMIN_EMAIL, ignoreCase = true)
+        }
+    }
     val capturistas = remember(accounts) {
         accounts.filter { it.role == UserRole.CAPTURISTA }
     }
-    val canAddMore = capturistas.size < AccessPolicy.MAX_CAPTURISTAS
+
+    val totalAdmins = 1 + additionalAdmins.size
+    val canAddMoreAdmins = additionalAdmins.size < AccessPolicy.MAX_ADDITIONAL_ADMINS
+    val canAddMoreCapturistas = capturistas.size < AccessPolicy.MAX_CAPTURISTAS
+    val canAddSelectedRole = if (selectedRole == UserRole.ADMINISTRADOR) canAddMoreAdmins else canAddMoreCapturistas
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -255,12 +271,37 @@ fun AuthorizedAccountsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Acceso exclusivo con Google: 1 Administrador y hasta ${AccessPolicy.MAX_CAPTURISTAS} Capturistas.",
+                    text = "Acceso exclusivo con Google: hasta ${AccessPolicy.MAX_TOTAL_ADMINS} Administradores (1 principal + ${AccessPolicy.MAX_ADDITIONAL_ADMINS} adicionales) y hasta ${AccessPolicy.MAX_CAPTURISTAS} Capturistas.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // 1 Fixed Administrador slot
+                // Administradores header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Administradores (Permisos Totales)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Surface(
+                        color = BrandNavy.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "$totalAdmins / ${AccessPolicy.MAX_TOTAL_ADMINS}",
+                            color = BrandNavy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                // Primary fixed Administrador
                 Card(
                     colors = CardDefaults.cardColors(containerColor = BrandNavy.copy(alpha = 0.08f)),
                     shape = RoundedCornerShape(10.dp),
@@ -272,14 +313,14 @@ fun AuthorizedAccountsDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Default.AdminPanelSettings,
-                            contentDescription = "Administrador",
+                            contentDescription = "Administrador Principal",
                             tint = BrandNavy,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Administrador Único (1/1)",
+                                text = "Administrador Principal",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 color = BrandNavy
@@ -295,7 +336,83 @@ fun AuthorizedAccountsDialog(
                     }
                 }
 
-                Divider()
+                // Up to 2 Additional Administradores
+                if (additionalAdmins.isEmpty()) {
+                    Text(
+                        text = "Puedes agregar hasta ${AccessPolicy.MAX_ADDITIONAL_ADMINS} administradores adicionales con los mismos permisos totales.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    additionalAdmins.forEachIndexed { index, acc ->
+                        val isSelf = acc.email.equals(currentUserEmail, ignoreCase = true)
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = BrandNavy.copy(alpha = 0.06f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_item_${acc.slotId}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AdminPanelSettings,
+                                    contentDescription = "Administrador adicional",
+                                    tint = BrandNavy,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${acc.displayName} (Admin adicional ${index + 1}/${AccessPolicy.MAX_ADDITIONAL_ADMINS})",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = BrandNavy
+                                    )
+                                    Text(
+                                        text = acc.email,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSelf) {
+                                    Surface(
+                                        color = BrandTeal.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Tu sesión",
+                                            color = BrandTeal,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { onRemoveAccount(acc) },
+                                        enabled = !isSaving,
+                                        modifier = Modifier.testTag("remove_admin_${acc.slotId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Revocar acceso a ${acc.email}",
+                                            tint = StatusMorosoRed
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -359,7 +476,7 @@ fun AuthorizedAccountsDialog(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onRemoveCapturista(acc) },
+                                    onClick = { onRemoveAccount(acc) },
                                     enabled = !isSaving,
                                     modifier = Modifier.testTag("remove_capturista_${acc.slotId}")
                                 ) {
@@ -374,19 +491,75 @@ fun AuthorizedAccountsDialog(
                     }
                 }
 
-                Divider()
+                HorizontalDivider()
 
                 Text(
-                    text = "Agregar Capturista (Cuenta Google)",
+                    text = "Autorizar Nueva Cuenta Google",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
+                    fontSize = 12.5.sp
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedRole == UserRole.CAPTURISTA,
+                        onClick = { selectedRole = UserRole.CAPTURISTA },
+                        label = {
+                            Text(
+                                text = "Capturista (${capturistas.size}/${AccessPolicy.MAX_CAPTURISTAS})",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BrandTeal.copy(alpha = 0.18f),
+                            selectedLabelColor = BrandTeal
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("role_chip_capturista")
+                    )
+                    FilterChip(
+                        selected = selectedRole == UserRole.ADMINISTRADOR,
+                        onClick = { selectedRole = UserRole.ADMINISTRADOR },
+                        label = {
+                            Text(
+                                text = "Admin (${additionalAdmins.size}/${AccessPolicy.MAX_ADDITIONAL_ADMINS})",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BrandNavy.copy(alpha = 0.16f),
+                            selectedLabelColor = BrandNavy
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("role_chip_admin")
+                    )
+                }
+
+                if (selectedRole == UserRole.ADMINISTRADOR) {
+                    Text(
+                        text = "Tendrá los mismos permisos totales que el administrador principal (residentes, PDFs, cierre mensual y gestión de cuentas).",
+                        fontSize = 11.sp,
+                        color = BrandNavy,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 OutlinedTextField(
                     value = emailInput,
                     onValueChange = { emailInput = it },
                     label = { Text("Correo Google (@gmail.com)") },
                     singleLine = true,
-                    enabled = canAddMore && !isSaving,
+                    enabled = canAddSelectedRole && !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_capturista_email_input")
@@ -394,9 +567,9 @@ fun AuthorizedAccountsDialog(
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
-                    label = { Text("Nombre del elemento (opcional)") },
+                    label = { Text("Nombre completo (opcional)") },
                     singleLine = true,
-                    enabled = canAddMore && !isSaving,
+                    enabled = canAddSelectedRole && !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_capturista_name_input")
@@ -404,14 +577,21 @@ fun AuthorizedAccountsDialog(
 
                 Button(
                     onClick = {
-                        onAddCapturista(emailInput, nameInput)
+                        if (selectedRole == UserRole.ADMINISTRADOR) {
+                            onAddAdmin(emailInput, nameInput)
+                        } else {
+                            onAddCapturista(emailInput, nameInput)
+                        }
                         emailInput = ""
                         nameInput = ""
                     },
-                    enabled = canAddMore && emailInput.isNotBlank() && !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandTeal),
+                    enabled = canAddSelectedRole && emailInput.isNotBlank() && !isSaving,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedRole == UserRole.ADMINISTRADOR) BrandNavy else BrandTeal
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("add_capturista_submit_button")
                 ) {
                     if (isSaving) {
@@ -422,11 +602,21 @@ fun AuthorizedAccountsDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     } else {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = if (selectedRole == UserRole.ADMINISTRADOR) Icons.Default.AdminPanelSettings else Icons.Default.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
+                    val buttonText = when {
+                        selectedRole == UserRole.ADMINISTRADOR && canAddMoreAdmins -> "Autorizar Administrador"
+                        selectedRole == UserRole.ADMINISTRADOR -> "Límite 2/2 Admins adicionales alcanzado"
+                        canAddMoreCapturistas -> "Autorizar Capturista"
+                        else -> "Límite 5/5 Capturistas alcanzado"
+                    }
                     Text(
-                        text = if (canAddMore) "Autorizar Capturista" else "Límite 5/5 Capturistas alcanzado",
+                        text = buttonText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )

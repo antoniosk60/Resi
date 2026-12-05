@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // AUTHENTICATION & 1-ADMIN + 5-CAPTURISTAS ACCESS CONTROL HELPERS
+    // AUTHENTICATION & 3-ADMIN (1 PRIMARY + 2 ADDITIONAL) + 5-CAPTURISTAS ACCESS
     // =========================================================================
 
     function adminEmail() {
@@ -33,6 +33,14 @@ service cloud.firestore {
       return isEmailVerified() && authEmail() == adminEmail();
     }
 
+    function isAdditionalAdmin() {
+      return isEmailVerified()
+        && authEmail() != adminEmail()
+        && exists(/databases/$(database)/documents/authorized_users/$(authEmail()))
+        && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.role == 'ADMINISTRADOR'
+        && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.slotId in ['admin_1', 'admin_2'];
+    }
+
     function isAuthorizedCapturista() {
       return isEmailVerified()
         && authEmail() != adminEmail()
@@ -42,7 +50,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin();
+      return isBootstrappedAdmin() || isAdditionalAdmin();
     }
 
     function isAuthorizedStaff() {
@@ -55,15 +63,16 @@ service cloud.firestore {
 
     function isValidAuthorizedUser(d, emailKey) {
       return d.keys().hasAll(['email', 'displayName', 'role', 'slotId', 'addedBy', 'addedAtMillis'])
-        && d.email is string
+        && d.keys().hasOnly(['email', 'displayName', 'role', 'slotId', 'uid', 'photoUrl', 'addedBy', 'addedAtMillis', 'lastActiveMillis'])
+        && d.email is string && d.email.size() > 3 && d.email.size() <= 160
         && d.email.lower() == emailKey
         && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 120
         && d.role in ['ADMINISTRADOR', 'CAPTURISTA']
-        && d.slotId is string
-        && d.addedBy is string
+        && d.slotId is string && d.slotId.size() > 0 && d.slotId.size() <= 32
+        && d.addedBy is string && d.addedBy.size() > 0 && d.addedBy.size() <= 160
         && d.addedAtMillis is int
-        && (!('uid' in d) || d.uid is string)
-        && (!('photoUrl' in d) || d.photoUrl is string)
+        && (!('uid' in d) || (d.uid is string && d.uid.size() <= 128))
+        && (!('photoUrl' in d) || (d.photoUrl is string && d.photoUrl.size() <= 500))
         && (!('lastActiveMillis' in d) || d.lastActiveMillis is int);
     }
 
@@ -125,15 +134,36 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // AUTHORIZED GOOGLE ACCOUNTS (1 ADMINISTRADOR + MAX 5 CAPTURISTAS)
+    // AUTHORIZED GOOGLE ACCOUNTS (1 PRIMARY + 2 ADDITIONAL ADMINS, 5 CAPTURISTAS)
     // =========================================================================
+
+    match /admin_slots/{slotId} {
+      allow read: if isAuthorizedStaff();
+      allow create: if isAdmin()
+        && slotId in ['admin_1', 'admin_2']
+        && request.resource.data.keys().hasAll(['email', 'slotId', 'assignedAtMillis'])
+        && request.resource.data.keys().hasOnly(['email', 'slotId', 'assignedAtMillis'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() > 3
+        && request.resource.data.email.size() <= 160
+        && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.email != adminEmail()
+        && request.resource.data.slotId == slotId
+        && request.resource.data.assignedAtMillis is int;
+      allow update: if false;
+      allow delete: if isAdmin() && slotId in ['admin_1', 'admin_2'];
+    }
 
     match /capturista_slots/{slotId} {
       allow read: if isAuthorizedStaff();
       allow create: if isAdmin()
         && slotId in ['1', '2', '3', '4', '5']
         && request.resource.data.keys().hasAll(['email', 'slotId', 'assignedAtMillis'])
+        && request.resource.data.keys().hasOnly(['email', 'slotId', 'assignedAtMillis'])
         && request.resource.data.email is string
+        && request.resource.data.email.size() > 3
+        && request.resource.data.email.size() <= 160
+        && request.resource.data.email == request.resource.data.email.lower()
         && request.resource.data.email != adminEmail()
         && request.resource.data.slotId == slotId
         && request.resource.data.assignedAtMillis is int;
@@ -145,29 +175,41 @@ service cloud.firestore {
       allow read: if (isEmailVerified() && authEmail() == emailKey) || isAdmin();
 
       // Create:
-      // - The single bootstrapped Admin may initialize their own doc with role ADMINISTRADOR and slotId '0'.
-      // - Only the Admin may add up to 5 Capturistas, each bound atomically to an unoccupied slotId '1'..'5'.
-      allow create: if isValidAuthorizedUser(request.resource.data, emailKey) && (
-        (
-          isBootstrappedAdmin()
-          && emailKey == adminEmail()
-          && request.resource.data.role == 'ADMINISTRADOR'
-          && request.resource.data.slotId == '0'
-        ) || (
-          isAdmin()
-          && emailKey != adminEmail()
-          && request.resource.data.role == 'CAPTURISTA'
-          && request.resource.data.slotId in ['1', '2', '3', '4', '5']
-          && getAfter(/databases/$(database)/documents/capturista_slots/$(request.resource.data.slotId)).data.email == emailKey
-        )
-      );
+      // - Primary bootstrapped Admin initializes their own doc with role ADMINISTRADOR and slotId '0'.
+      // - Any Admin may add up to 2 additional Admins, bound atomically to unoccupied admin_slots ('admin_1', 'admin_2').
+      // - Any Admin may add up to 5 Capturistas, bound atomically to unoccupied capturista_slots ('1'..'5').
+      allow create: if isValidAuthorizedUser(request.resource.data, emailKey)
+        && emailKey == emailKey.lower()
+        && (
+          (
+            isBootstrappedAdmin()
+            && emailKey == adminEmail()
+            && request.resource.data.role == 'ADMINISTRADOR'
+            && request.resource.data.slotId == '0'
+          ) || (
+            isAdmin()
+            && emailKey != adminEmail()
+            && request.resource.data.role == 'ADMINISTRADOR'
+            && request.resource.data.slotId in ['admin_1', 'admin_2']
+            && existsAfter(/databases/$(database)/documents/admin_slots/$(request.resource.data.slotId))
+            && getAfter(/databases/$(database)/documents/admin_slots/$(request.resource.data.slotId)).data.email == emailKey
+          ) || (
+            isAdmin()
+            && emailKey != adminEmail()
+            && request.resource.data.role == 'CAPTURISTA'
+            && request.resource.data.slotId in ['1', '2', '3', '4', '5']
+            && existsAfter(/databases/$(database)/documents/capturista_slots/$(request.resource.data.slotId))
+            && getAfter(/databases/$(database)/documents/capturista_slots/$(request.resource.data.slotId)).data.email == emailKey
+          )
+        );
 
       // Update:
-      // - Admin can update metadata while preserving role/slot invariants.
+      // - Admins can update metadata on non-primary accounts while preserving role/slot invariants.
       // - Authorized user can update only their own session metadata (uid, displayName, photoUrl, lastActiveMillis) without elevating role.
       allow update: if isValidAuthorizedUser(request.resource.data, emailKey) && (
         (
           isAdmin()
+          && (isBootstrappedAdmin() || emailKey != adminEmail())
           && request.resource.data.email == resource.data.email
           && request.resource.data.role == resource.data.role
           && request.resource.data.slotId == resource.data.slotId
@@ -179,8 +221,8 @@ service cloud.firestore {
         )
       );
 
-      // Delete: Only Admin can revoke a Capturista; the Admin account itself cannot be deleted.
-      allow delete: if isAdmin() && emailKey != adminEmail();
+      // Delete: Any Admin can revoke a Capturista or an additional Admin (excluding self and the primary Admin).
+      allow delete: if isAdmin() && emailKey != adminEmail() && emailKey != authEmail();
     }
 
     // =========================================================================

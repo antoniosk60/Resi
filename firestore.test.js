@@ -255,4 +255,116 @@ test("Authorized Capturista can read/write residents and visits, cannot escalate
     })
   );
   await assertFails(capDb.collection("audit_logs").doc("log_1").delete());
+
+  // Capturista cannot create admin_slots
+  await assertFails(
+    capDb.collection("admin_slots").doc("admin_1").set({
+      email: "extra_admin@gmail.com",
+      slotId: "admin_1",
+      assignedAtMillis: 1700000000000,
+    })
+  );
 });
+
+test("Primary Admin can add up to 2 additional Admins with identical permissions, 3rd additional Admin fails", async () => {
+  const adminDb = authedDb("admin_uid", ADMIN_EMAIL, true);
+  const EXTRA_ADMIN_1 = "co.admin1@gmail.com";
+  const EXTRA_ADMIN_2 = "co.admin2@gmail.com";
+  const EXTRA_ADMIN_3 = "co.admin3@gmail.com";
+
+  // Self-init primary admin
+  await assertSucceeds(
+    adminDb.collection("authorized_users").doc(ADMIN_EMAIL).set({
+      email: ADMIN_EMAIL,
+      displayName: "Admin Principal",
+      role: "ADMINISTRADOR",
+      slotId: "0",
+      uid: "admin_uid",
+      photoUrl: "",
+      addedBy: ADMIN_EMAIL,
+      addedAtMillis: 1700000000000,
+      lastActiveMillis: 1700000000000,
+    })
+  );
+
+  // Add 2 additional admins atomically
+  for (const [email, slotId] of [
+    [EXTRA_ADMIN_1, "admin_1"],
+    [EXTRA_ADMIN_2, "admin_2"],
+  ]) {
+    const batch = adminDb.batch();
+    batch.set(adminDb.collection("admin_slots").doc(slotId), {
+      email,
+      slotId,
+      assignedAtMillis: 1700000000000,
+    });
+    batch.set(adminDb.collection("authorized_users").doc(email), {
+      email,
+      displayName: `Admin ${slotId}`,
+      role: "ADMINISTRADOR",
+      slotId,
+      uid: "",
+      photoUrl: "",
+      addedBy: ADMIN_EMAIL,
+      addedAtMillis: 1700000000000,
+      lastActiveMillis: 0,
+    });
+    await assertSucceeds(batch.commit());
+  }
+
+  // Attempting a 3rd additional Admin in invalid slot "admin_3" fails
+  const batchThird = adminDb.batch();
+  batchThird.set(adminDb.collection("admin_slots").doc("admin_3"), {
+    email: EXTRA_ADMIN_3,
+    slotId: "admin_3",
+    assignedAtMillis: 1700000000000,
+  });
+  batchThird.set(adminDb.collection("authorized_users").doc(EXTRA_ADMIN_3), {
+    email: EXTRA_ADMIN_3,
+    displayName: "Admin 3",
+    role: "ADMINISTRADOR",
+    slotId: "admin_3",
+    uid: "",
+    photoUrl: "",
+    addedBy: ADMIN_EMAIL,
+    addedAtMillis: 1700000000000,
+    lastActiveMillis: 0,
+  });
+  await assertFails(batchThird.commit());
+
+  // Additional Admin #1 has identical permissions: manage residents, delete residents, add capturistas, read all users
+  const extraAdmin1Db = authedDb("extra1_uid", EXTRA_ADMIN_1, true);
+  await assertSucceeds(extraAdmin1Db.collection("authorized_users").get());
+  await assertSucceeds(extraAdmin1Db.collection("residents").doc("res_201").set(sampleResident(201)));
+  await assertSucceeds(extraAdmin1Db.collection("residents").doc("res_201").delete());
+
+  const capBatch = extraAdmin1Db.batch();
+  capBatch.set(extraAdmin1Db.collection("capturista_slots").doc("1"), {
+    email: CAP1_EMAIL,
+    slotId: "1",
+    assignedAtMillis: 1700000000000,
+  });
+  capBatch.set(extraAdmin1Db.collection("authorized_users").doc(CAP1_EMAIL), {
+    email: CAP1_EMAIL,
+    displayName: "Capturista 1",
+    role: "CAPTURISTA",
+    slotId: "1",
+    uid: "",
+    photoUrl: "",
+    addedBy: EXTRA_ADMIN_1,
+    addedAtMillis: 1700000000000,
+    lastActiveMillis: 0,
+  });
+  await assertSucceeds(capBatch.commit());
+
+  // Additional Admin cannot delete primary Admin or self
+  await assertFails(extraAdmin1Db.collection("authorized_users").doc(ADMIN_EMAIL).delete());
+  await assertFails(extraAdmin1Db.collection("authorized_users").doc(EXTRA_ADMIN_1).delete());
+
+  // Primary Admin can revoke Additional Admin #2
+  const revokeBatch = adminDb.batch();
+  revokeBatch.delete(adminDb.collection("authorized_users").doc(EXTRA_ADMIN_2));
+  revokeBatch.delete(adminDb.collection("admin_slots").doc("admin_2"));
+  await assertSucceeds(revokeBatch.commit());
+});
+

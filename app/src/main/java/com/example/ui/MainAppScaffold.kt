@@ -106,6 +106,10 @@ fun MainAppScaffold(
     val allAuditLogs by viewModel.allAuditLogs.collectAsState()
 
     val morososCount = residents.count { it.isMoroso }
+    val adminsCount = maxOf(
+        1,
+        authorizedAccounts.count { it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+    )
     val capturistasCount = authorizedAccounts.count { !it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
 
     // Dialog states
@@ -284,7 +288,7 @@ fun MainAppScaffold(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ManageAccounts,
-                                contentDescription = "Gestionar cuentas Google (1+5)",
+                                contentDescription = "Gestionar cuentas Google (3 Admins + 5 Capturistas)",
                                 tint = Color.White
                             )
                         }
@@ -438,7 +442,7 @@ fun MainAppScaffold(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.ManageAccounts,
-                                        contentDescription = "Gestionar cuentas Google (1 Admin + 5 Capturistas)",
+                                        contentDescription = "Gestionar cuentas Google (3 Admins + 5 Capturistas)",
                                         tint = Color.White
                                     )
                                 }
@@ -590,6 +594,7 @@ fun MainAppScaffold(
                 tardinessCount = allTardiness.size,
                 visitsCount = allVisits.size,
                 auditLogsCount = allAuditLogs.size,
+                adminsCount = adminsCount,
                 capturistasCount = capturistasCount,
                 isExportingPdf = isExportingPdf,
                 onExportTardinessPdf = { viewModel.exportTardinessPdf(context) },
@@ -659,9 +664,11 @@ fun MainAppScaffold(
         if (showManageAccounts && currentUser?.isAdmin == true) {
             AuthorizedAccountsDialog(
                 accounts = authorizedAccounts,
+                currentUserEmail = currentUser?.email ?: "",
                 isSaving = isManagingAccounts,
+                onAddAdmin = { email, name -> viewModel.addAdminAccount(email, name) },
                 onAddCapturista = { email, name -> viewModel.addCapturistaAccount(email, name) },
-                onRemoveCapturista = { acc -> viewModel.removeCapturistaAccount(acc) },
+                onRemoveAccount = { acc -> viewModel.removeAuthorizedAccount(acc) },
                 onDismiss = { viewModel.showManageAccountsDialog.value = false }
             )
         }

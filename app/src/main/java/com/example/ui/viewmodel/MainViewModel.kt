@@ -76,7 +76,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val firebaseUser: StateFlow<FirebaseUser?> = authManager.firebaseUser
     val isAuthenticating: StateFlow<Boolean> = authManager.isAuthenticating
 
-    // Authorized Google accounts stream (1 Administrador + up to 5 Capturistas, Admin only)
+    // Authorized Google accounts stream (up to 3 Administradores + up to 5 Capturistas, Admin only)
     val authorizedAccounts: StateFlow<List<AuthorizedAccount>> = authSessionState
         .flatMapLatest { state ->
             if (state is AuthSessionState.Authorized && state.user.isAdmin) {
@@ -367,7 +367,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         authManager.dispose()
     }
 
-    // Admin-only Capturista Whitelist Management (Max 5 Capturistas)
+    // Admin-only Whitelist Management (1 Primary + up to 2 Additional Admins, Max 5 Capturistas)
+    fun addAdminAccount(email: String, displayName: String) {
+        viewModelScope.launch {
+            isManagingAccounts.value = true
+            val result = authManager.addAdminAccount(email, displayName)
+            isManagingAccounts.value = false
+            result.onSuccess {
+                showMessage("Administrador adicional autorizado con permisos totales: ${email.trim().lowercase()}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo autorizar al administrador")
+            }
+        }
+    }
+
     fun addCapturistaAccount(email: String, displayName: String) {
         viewModelScope.launch {
             isManagingAccounts.value = true
@@ -381,10 +394,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun removeCapturistaAccount(account: AuthorizedAccount) {
+    fun removeAuthorizedAccount(account: AuthorizedAccount) {
         viewModelScope.launch {
             isManagingAccounts.value = true
-            val result = authManager.removeCapturistaAccount(account)
+            val result = authManager.removeAuthorizedAccount(account)
             isManagingAccounts.value = false
             result.onSuccess {
                 showMessage("Acceso revocado para ${account.email}")
@@ -393,6 +406,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun removeCapturistaAccount(account: AuthorizedAccount) = removeAuthorizedAccount(account)
 
     fun showMessage(msg: String) {
         viewModelScope.launch {

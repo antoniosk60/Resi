@@ -212,7 +212,7 @@ fun AuthScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Cupo autorizado: 1 Administrador y hasta 5 Capturistas mediante cuenta de Google.",
+                                    text = "Cupo autorizado: hasta 3 Administradores y hasta 5 Capturistas mediante cuenta de Google.",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
