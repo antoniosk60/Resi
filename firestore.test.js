@@ -368,3 +368,51 @@ test("Primary Admin can add up to 2 additional Admins with identical permissions
   await assertSucceeds(revokeBatch.commit());
 });
 
+test("Only Admin can publish HTTPS app_config/android_update; Capturista can read only", async () => {
+  const adminDb = authedDb("admin_uid", ADMIN_EMAIL, true);
+  await seedCapturista(CAP1_EMAIL, "1");
+  const capDb = authedDb("cap1_uid", CAP1_EMAIL, true);
+
+  // Admin publishes valid HTTPS update notice
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("android_update").set({
+      latestVersionCode: 2,
+      latestVersionName: "1.1",
+      downloadUrl: "https://drive.google.com/uc?export=download&id=test123",
+      releaseNotes: "Soporte para 3 administradores",
+      isMandatory: false,
+      updatedBy: ADMIN_EMAIL,
+      updatedAtMillis: 1700000000000,
+    })
+  );
+
+  // Non-HTTPS URL is rejected even from Admin
+  await assertFails(
+    adminDb.collection("app_config").doc("android_update").set({
+      latestVersionCode: 3,
+      latestVersionName: "1.2",
+      downloadUrl: "http://insecure.example.com/app.apk",
+      releaseNotes: "",
+      isMandatory: false,
+      updatedBy: ADMIN_EMAIL,
+      updatedAtMillis: 1700000000000,
+    })
+  );
+
+  // Capturista can read update notice, cannot modify or delete it
+  await assertSucceeds(capDb.collection("app_config").doc("android_update").get());
+  await assertFails(
+    capDb.collection("app_config").doc("android_update").set({
+      latestVersionCode: 99,
+      latestVersionName: "9.9",
+      downloadUrl: "https://evil.example.com/app.apk",
+      releaseNotes: "",
+      isMandatory: true,
+      updatedBy: CAP1_EMAIL,
+      updatedAtMillis: 1700000000000,
+    })
+  );
+  await assertFails(adminDb.collection("app_config").doc("android_update").delete());
+});
+
+

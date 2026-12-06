@@ -2,6 +2,7 @@ package com.example.data.firebase
 
 import android.content.Context
 import android.util.Log
+import com.example.data.model.AppUpdateConfig
 import com.example.data.model.AppUser
 import com.example.data.model.AuditLog
 import com.example.data.model.Debt
@@ -96,6 +97,7 @@ class FirestoreResiRepository(
     private val tardinessCollection = firestore.collection("tardiness")
     private val auditLogsCollection = firestore.collection("audit_logs")
     private val visitsCollection = firestore.collection("visits")
+    private val appConfigCollection = firestore.collection("app_config")
 
     // =========================================================================
     // REAL-TIME FLOWS (Multi-Device Cloud Sync)
@@ -196,6 +198,20 @@ class FirestoreResiRepository(
                 ?.sortedByDescending { it.entryTimestampMillis } ?: emptyList()
             trySend(list)
         }
+        awaitClose { listener.remove() }
+    }
+
+    val appUpdateConfigFlow: Flow<AppUpdateConfig?> = callbackFlow {
+        val path = "app_config/android_update"
+        val listener = appConfigCollection.document("android_update")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    handleFirestoreError(error, OperationType.GET, path)
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                trySend(snapshot?.toAppUpdateConfig())
+            }
         awaitClose { listener.remove() }
     }
 
@@ -838,6 +854,87 @@ class FirestoreResiRepository(
     }
 
     // =========================================================================
+    // ADMIN APP UPDATE CONFIG (app_config/android_update)
+    // =========================================================================
+
+    suspend fun publishAppUpdateConfig(
+        latestVersionCode: Int,
+        latestVersionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean,
+        currentUser: AppUser
+    ): Result<AppUpdateConfig> {
+        if (!currentUser.isAdmin) {
+            return Result.failure(IllegalStateException("Solo un Administrador puede publicar actualizaciones."))
+        }
+        if (latestVersionCode < 1 || latestVersionCode > 999999) {
+            return Result.failure(IllegalArgumentException("El código de versión debe ser mayor o igual a 1."))
+        }
+        val cleanVersionName = latestVersionName.trim().take(32)
+        if (cleanVersionName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Ingresa un nombre de versión válido (ej. 1.1)."))
+        }
+        val cleanUrl = downloadUrl.trim().take(500)
+        if (!cleanUrl.startsWith("https://", ignoreCase = true) || cleanUrl.length < 10) {
+            return Result.failure(IllegalArgumentException("El enlace de descarga debe iniciar con https://"))
+        }
+        val cleanNotes = releaseNotes.trim().take(400)
+        val cleanUpdater = currentUser.email.trim().lowercase().ifBlank { currentUser.name }.take(160)
+        val now = System.currentTimeMillis()
+
+        val config = AppUpdateConfig(
+            latestVersionCode = latestVersionCode,
+            latestVersionName = cleanVersionName,
+            downloadUrl = cleanUrl,
+            releaseNotes = cleanNotes,
+            isMandatory = isMandatory,
+            updatedBy = cleanUpdater,
+            updatedAtMillis = now
+        )
+
+        val payload = mapOf(
+            "latestVersionCode" to config.latestVersionCode,
+            "latestVersionName" to config.latestVersionName,
+            "downloadUrl" to config.downloadUrl,
+            "releaseNotes" to config.releaseNotes,
+            "isMandatory" to config.isMandatory,
+            "updatedBy" to config.updatedBy,
+            "updatedAtMillis" to config.updatedAtMillis
+        )
+
+        val docPath = "app_config/android_update"
+        return try {
+            withTimeout(10_000L) {
+                appConfigCollection.document("android_update").set(payload).await()
+            }
+            insertAuditLog(
+                AuditLog(
+                    userName = currentUser.name,
+                    userRole = currentUser.role.displayName,
+                    actionType = "ACTUALIZACION_APP",
+                    entityType = "Sistema",
+                    entityId = latestVersionCode.toLong(),
+                    title = "Actualización publicada v$cleanVersionName (código $latestVersionCode)",
+                    details = "Enlace HTTPS publicado para los dispositivos Android."
+                )
+            )
+            Result.success(config)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(
+                if (e.isTransientNetworkFirestoreError() || e is kotlinx.coroutines.TimeoutCancellationException) {
+                    IllegalStateException("Se requiere conexión a Internet para publicar la actualización.")
+                } else {
+                    e
+                }
+            )
+        }
+    }
+
+    // =========================================================================
     // AUDIT LOG HELPER
     // =========================================================================
 
@@ -1367,6 +1464,24 @@ fun DocumentSnapshot.toAuditLog(): AuditLog? {
             details = getString("details") ?: ""
         )
     } catch (e: Exception) {
+        null
+    }
+}
+
+fun DocumentSnapshot.toAppUpdateConfig(): AppUpdateConfig? {
+    if (!exists()) return null
+    return try {
+        val code = (get("latestVersionCode") as? Number)?.toInt() ?: 1
+        AppUpdateConfig(
+            latestVersionCode = code,
+            latestVersionName = getString("latestVersionName") ?: "1.0",
+            downloadUrl = getString("downloadUrl") ?: "",
+            releaseNotes = getString("releaseNotes") ?: "",
+            isMandatory = getBoolean("isMandatory") ?: false,
+            updatedBy = getString("updatedBy") ?: "",
+            updatedAtMillis = (get("updatedAtMillis") as? Number)?.toLong() ?: 0L
+        )
+    } catch (_: Exception) {
         null
     }
 }

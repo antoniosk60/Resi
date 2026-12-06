@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -89,6 +90,7 @@ fun AdminPanelDialog(
     onEditResidentClick: (Resident) -> Unit,
     onDeleteResidentClick: (Resident) -> Unit,
     onManageAccountsClick: () -> Unit,
+    onPublishUpdateClick: () -> Unit,
     onMonthlyCloseClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -295,6 +297,28 @@ fun AdminPanelDialog(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Gestionar Cuentas Google ($adminsCount/3 Admins + $capturistasCount/5 Capturistas)",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onPublishUpdateClick()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_publish_update_shortcut_btn")
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Publicar Actualización de App Android (Enlace)",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

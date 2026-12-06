@@ -133,6 +133,19 @@ service cloud.firestore {
         && d.details is string;
     }
 
+    function isValidAppUpdateConfig(d) {
+      return d.keys().hasAll(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'isMandatory', 'updatedBy', 'updatedAtMillis'])
+        && d.keys().hasOnly(['latestVersionCode', 'latestVersionName', 'downloadUrl', 'releaseNotes', 'isMandatory', 'updatedBy', 'updatedAtMillis'])
+        && d.latestVersionCode is int && d.latestVersionCode >= 1 && d.latestVersionCode <= 999999
+        && d.latestVersionName is string && d.latestVersionName.size() > 0 && d.latestVersionName.size() <= 32
+        && d.downloadUrl is string && d.downloadUrl.size() >= 10 && d.downloadUrl.size() <= 500
+        && d.downloadUrl.matches('^https://.*')
+        && (!('releaseNotes' in d) || (d.releaseNotes is string && d.releaseNotes.size() <= 400))
+        && d.isMandatory is bool
+        && d.updatedBy is string && d.updatedBy.size() > 0 && d.updatedBy.size() <= 160
+        && d.updatedAtMillis is int;
+    }
+
     // =========================================================================
     // AUTHORIZED GOOGLE ACCOUNTS (1 PRIMARY + 2 ADDITIONAL ADMINS, 5 CAPTURISTAS)
     // =========================================================================
@@ -254,6 +267,14 @@ service cloud.firestore {
       allow read: if isAuthorizedStaff();
       allow create: if isAuthorizedStaff() && isValidAuditLog(request.resource.data);
       allow update, delete: if false;
+    }
+
+    match /app_config/{configId} {
+      allow read: if isAuthorizedStaff();
+      allow create, update: if isAdmin()
+        && configId == 'android_update'
+        && isValidAppUpdateConfig(request.resource.data);
+      allow delete: if false;
     }
 
     // Legacy collections: readable/cleanable by authorized staff when clearing old moroso flags; no new writes

@@ -8,12 +8,14 @@ import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.firebase.AuthSessionState
 import com.example.data.firebase.BulkImportSummary
 import com.example.data.firebase.FirebaseAuthManager
 import com.example.data.firebase.FirestoreResiRepository
 import com.example.data.firebase.SyncHealthState
 import com.example.data.firebase.unwrapFirestoreException
+import com.example.data.model.AppUpdateConfig
 import com.example.data.model.AppUser
 import com.example.data.model.AuditLog
 import com.example.data.model.AuthorizedAccount
@@ -194,6 +196,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val appUpdateConfig: StateFlow<AppUpdateConfig?> = authSessionState
+        .flatMapLatest { state ->
+            if (state is AuthSessionState.Authorized) {
+                firestoreRepository.appUpdateConfigFlow.catch { error ->
+                    val firestoreError = error.unwrapFirestoreException()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(null)
+                }
+            } else {
+                flowOf(null)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     // Key Lookup & Access control
     val keySearchQuery = MutableStateFlow("")
     val preselectedVisitResidentId = MutableStateFlow<Long?>(null)
@@ -240,6 +256,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isExportingPdf = MutableStateFlow(false)
     val showMonthlyCloseDialog = MutableStateFlow(false)
     val isProcessingMonthlyClose = MutableStateFlow(false)
+    val showPublishUpdateDialog = MutableStateFlow(false)
+    val isPublishingUpdate = MutableStateFlow(false)
+    val dismissedUpdateVersionCode = MutableStateFlow<Int?>(null)
 
     // Excel & CSV Bulk Import states for Claves, Edificios y Deptos
     val isImportingExcel = MutableStateFlow(false)
@@ -325,6 +344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showManageAccountsDialog.value = false
                     showAdminPanelDialog.value = false
                     showMonthlyCloseDialog.value = false
+                    showPublishUpdateDialog.value = false
                 }
             }
         }
@@ -1033,6 +1053,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 isProcessingMonthlyClose.value = false
             }
+        }
+    }
+
+    // =========================================================================
+    // IN-APP UPDATE NOTICE & LINK DISPATCH (No Play Store / No WhatsApp APK)
+    // =========================================================================
+
+    fun publishAppUpdate(
+        latestVersionCode: Int,
+        latestVersionName: String,
+        downloadUrl: String,
+        releaseNotes: String,
+        isMandatory: Boolean
+    ) {
+        viewModelScope.launch {
+            val user = requireUser() ?: return@launch
+            if (!user.isAdmin) {
+                showMessage("Solo un Administrador puede publicar actualizaciones.")
+                return@launch
+            }
+            isPublishingUpdate.value = true
+            val result = withContext(Dispatchers.IO) {
+                firestoreRepository.publishAppUpdateConfig(
+                    latestVersionCode = latestVersionCode,
+                    latestVersionName = latestVersionName,
+                    downloadUrl = downloadUrl,
+                    releaseNotes = releaseNotes,
+                    isMandatory = isMandatory,
+                    currentUser = user
+                )
+            }
+            isPublishingUpdate.value = false
+            result.onSuccess { published ->
+                showPublishUpdateDialog.value = false
+                if (published.latestVersionCode > BuildConfig.VERSION_CODE) {
+                    dismissedUpdateVersionCode.value = null
+                }
+                showMessage("Aviso de actualización v${published.latestVersionName} enviado a todos los dispositivos.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo publicar la actualización.")
+            }
+        }
+    }
+
+    fun dismissOptionalUpdateBanner(versionCode: Int) {
+        dismissedUpdateVersionCode.value = versionCode
+    }
+
+    fun openUpdateDownloadUrl(context: Context, rawUrl: String) {
+        val cleanUrl = rawUrl.trim()
+        if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
+            showMessage("Enlace de actualización inválido. Debe iniciar con https://")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            showMessage("No se pudo abrir el enlace de descarga: ${e.localizedMessage ?: "verifica tu navegador"}")
         }
     }
 }

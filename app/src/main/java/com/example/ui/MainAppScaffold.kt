@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -65,13 +66,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.data.model.AppUpdateConfig
 import com.example.ui.components.AddResidentDialog
 import com.example.ui.components.AddTardinessDialog
 import com.example.ui.components.AddVisitDialog
 import com.example.ui.components.AdminPanelDialog
+import com.example.ui.components.AppUpdateAvailableBanner
 import com.example.ui.components.AuthorizedAccountsDialog
 import com.example.ui.components.ExcelImportDialog
 import com.example.ui.components.MonthlyCloseDialog
+import com.example.ui.components.PublishAppUpdateDialog
 import com.example.ui.components.ResidentDetailDialog
 import com.example.ui.screens.AuditLogScreen
 import com.example.ui.screens.DashboardScreen
@@ -124,7 +129,16 @@ fun MainAppScaffold(
     val isExportingPdf by viewModel.isExportingPdf.collectAsState()
     val showMonthlyClose by viewModel.showMonthlyCloseDialog.collectAsState()
     val isProcessingMonthlyClose by viewModel.isProcessingMonthlyClose.collectAsState()
+    val showPublishUpdate by viewModel.showPublishUpdateDialog.collectAsState()
+    val isPublishingUpdate by viewModel.isPublishingUpdate.collectAsState()
+    val appUpdateConfig by viewModel.appUpdateConfig.collectAsState()
+    val dismissedUpdateVersionCode by viewModel.dismissedUpdateVersionCode.collectAsState()
     val selectedResident by viewModel.selectedResident.collectAsState()
+
+    val activeUpdateBanner = appUpdateConfig?.takeIf { config ->
+        config.isUpdateAvailableFor(BuildConfig.VERSION_CODE) &&
+            (config.isMandatory || dismissedUpdateVersionCode != config.latestVersionCode)
+    }
 
     val showExcelImport by viewModel.showExcelImportDialog.collectAsState()
     val excelImportResult by viewModel.excelImportResult.collectAsState()
@@ -326,6 +340,9 @@ fun MainAppScaffold(
                     ScreenContent(
                         destination = currentDestination,
                         viewModel = viewModel,
+                        activeUpdateBanner = activeUpdateBanner,
+                        onOpenUpdateUrl = { url -> viewModel.openUpdateDownloadUrl(context, url) },
+                        onDismissUpdate = { code -> viewModel.dismissOptionalUpdateBanner(code) },
                         modifier = Modifier.padding(contentPadding)
                     )
                 }
@@ -513,6 +530,9 @@ fun MainAppScaffold(
                 ScreenContent(
                     destination = currentDestination,
                     viewModel = viewModel,
+                    activeUpdateBanner = activeUpdateBanner,
+                    onOpenUpdateUrl = { url -> viewModel.openUpdateDownloadUrl(context, url) },
+                    onDismissUpdate = { code -> viewModel.dismissOptionalUpdateBanner(code) },
                     modifier = Modifier.padding(contentPadding)
                 )
             }
@@ -627,6 +647,9 @@ fun MainAppScaffold(
                 onManageAccountsClick = {
                     viewModel.showManageAccountsDialog.value = true
                 },
+                onPublishUpdateClick = {
+                    viewModel.showPublishUpdateDialog.value = true
+                },
                 onMonthlyCloseClick = {
                     viewModel.showMonthlyCloseDialog.value = true
                 },
@@ -673,6 +696,19 @@ fun MainAppScaffold(
             )
         }
 
+        if (showPublishUpdate && currentUser?.isAdmin == true) {
+            PublishAppUpdateDialog(
+                currentPublished = appUpdateConfig,
+                installedVersionCode = BuildConfig.VERSION_CODE,
+                installedVersionName = BuildConfig.VERSION_NAME,
+                isSaving = isPublishingUpdate,
+                onPublish = { versionCode, versionName, url, notes, mandatory ->
+                    viewModel.publishAppUpdate(versionCode, versionName, url, notes, mandatory)
+                },
+                onDismiss = { viewModel.showPublishUpdateDialog.value = false }
+            )
+        }
+
         if (showExcelImport && excelImportResult != null) {
             ExcelImportDialog(
                 importResult = excelImportResult!!,
@@ -689,15 +725,35 @@ fun MainAppScaffold(
 fun ScreenContent(
     destination: AppDestination,
     viewModel: MainViewModel,
+    activeUpdateBanner: AppUpdateConfig? = null,
+    onOpenUpdateUrl: (String) -> Unit = {},
+    onDismissUpdate: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
-        when (destination) {
-            AppDestination.DASHBOARD -> DashboardScreen(viewModel = viewModel)
-            AppDestination.VISITS -> VisitsScreen(viewModel = viewModel)
-            AppDestination.RESIDENTS -> ResidentsScreen(viewModel = viewModel)
-            AppDestination.TARDINESS -> TardinessScreen(viewModel = viewModel)
-            AppDestination.AUDIT -> AuditLogScreen(viewModel = viewModel)
+    Column(modifier = modifier.fillMaxSize()) {
+        if (activeUpdateBanner != null) {
+            AppUpdateAvailableBanner(
+                config = activeUpdateBanner,
+                onUpdateClick = { onOpenUpdateUrl(activeUpdateBanner.downloadUrl) },
+                onDismissClick = if (activeUpdateBanner.isMandatory) {
+                    null
+                } else {
+                    { onDismissUpdate(activeUpdateBanner.latestVersionCode) }
+                }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (destination) {
+                AppDestination.DASHBOARD -> DashboardScreen(viewModel = viewModel)
+                AppDestination.VISITS -> VisitsScreen(viewModel = viewModel)
+                AppDestination.RESIDENTS -> ResidentsScreen(viewModel = viewModel)
+                AppDestination.TARDINESS -> TardinessScreen(viewModel = viewModel)
+                AppDestination.AUDIT -> AuditLogScreen(viewModel = viewModel)
+            }
         }
     }
 }

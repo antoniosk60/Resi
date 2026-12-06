@@ -103,6 +103,19 @@
         "title": { "type": "string" },
         "details": { "type": "string" }
       }
+    },
+    "AppUpdateConfig": {
+      "collection": "app_config",
+      "description": "Admin-published Android APK update notice (android_update) so devices receive in-app update prompts with an HTTPS download link.",
+      "fields": {
+        "latestVersionCode": { "type": "number" },
+        "latestVersionName": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "isMandatory": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAtMillis": { "type": "number" }
+      }
     }
   }
 }
