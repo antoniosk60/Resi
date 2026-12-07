@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -380,10 +381,24 @@ fun AddVisitDialog(
 
     var visitorNameError by remember { mutableStateOf(false) }
     var residentDropdownExpanded by remember { mutableStateOf(false) }
+    var residentFilterQuery by remember { mutableStateOf("") }
 
     val selectedResidentFinancial = remember(selectedResidentId, residents) {
         residents.find { it.resident.id == selectedResidentId }
     }
+    val filteredVisitResidents = remember(residents, residentFilterQuery) {
+        val q = residentFilterQuery.trim()
+        if (q.isBlank()) residents
+        else residents.filter { rf ->
+            val r = rf.resident
+            r.fullName.contains(q, ignoreCase = true) ||
+                r.building.contains(q, ignoreCase = true) ||
+                r.apartment.contains(q, ignoreCase = true) ||
+                r.houseNumber.contains(q, ignoreCase = true) ||
+                r.accessCode.contains(q, ignoreCase = true)
+        }
+    }
+    val visibleVisitResidents = remember(filteredVisitResidents) { filteredVisitResidents.take(40) }
     val isResidentMoroso = selectedResidentFinancial?.isMoroso ?: false
     val res = selectedResidentFinancial?.resident
 
@@ -419,6 +434,31 @@ fun AddVisitDialog(
                 Text("Departamento de destino:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.height(4.dp))
 
+                if (residents.size > 12) {
+                    OutlinedTextField(
+                        value = residentFilterQuery,
+                        onValueChange = {
+                            residentFilterQuery = it
+                            if (!residentDropdownExpanded && it.isNotBlank()) {
+                                residentDropdownExpanded = true
+                            }
+                        },
+                        placeholder = { Text("Filtrar depto, edificio o nombre...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = if (residentFilterQuery.isNotBlank()) {
+                            {
+                                IconButton(onClick = { residentFilterQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Limpiar filtro", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    )
+                }
+
                 ExposedDropdownMenuBox(
                     expanded = residentDropdownExpanded,
                     onExpandedChange = { residentDropdownExpanded = it },
@@ -439,50 +479,71 @@ fun AddVisitDialog(
                         expanded = residentDropdownExpanded,
                         onDismissRequest = { residentDropdownExpanded = false }
                     ) {
-                        residents.forEach { rf ->
-                            val r = rf.resident
+                        if (visibleVisitResidents.isEmpty()) {
                             DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                "${r.building.ifBlank { "Unidad" }} Depto ${r.apartment.ifBlank { r.houseNumber }}",
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(r.fullName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        if (rf.isMoroso) {
-                                            Surface(color = StatusMorosoRed, shape = RoundedCornerShape(4.dp)) {
-                                                Text(
-                                                    "Moroso",
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        } else {
-                                            Surface(color = StatusSolventeGreen, shape = RoundedCornerShape(4.dp)) {
-                                                Text(
-                                                    "Al Corriente",
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    selectedResidentId = r.id
-                                    residentDropdownExpanded = false
-                                }
+                                text = { Text("Sin coincidencias", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                onClick = {},
+                                enabled = false
                             )
+                        } else {
+                            visibleVisitResidents.forEach { rf ->
+                                val r = rf.resident
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    "${r.building.ifBlank { "Unidad" }} Depto ${r.apartment.ifBlank { r.houseNumber }}",
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(r.fullName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            if (rf.isMoroso) {
+                                                Surface(color = StatusMorosoRed, shape = RoundedCornerShape(4.dp)) {
+                                                    Text(
+                                                        "Moroso",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                Surface(color = StatusSolventeGreen, shape = RoundedCornerShape(4.dp)) {
+                                                    Text(
+                                                        "Al Corriente",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedResidentId = r.id
+                                        residentDropdownExpanded = false
+                                    }
+                                )
+                            }
+                            if (filteredVisitResidents.size > 40) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Mostrando 40 de ${filteredVisitResidents.size} — filtra arriba para ver más",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {},
+                                    enabled = false
+                                )
+                            }
                         }
                     }
                 }
@@ -673,6 +734,18 @@ fun AddDebtDialog(
     val context = LocalContext.current
     var selectedResidentId by remember { mutableStateOf(preselectedResidentId ?: residents.firstOrNull()?.id ?: 0L) }
     var residentDropdownExpanded by remember { mutableStateOf(false) }
+    var residentFilterQuery by remember { mutableStateOf("") }
+    val currentResident = remember(selectedResidentId, residents) { residents.find { it.id == selectedResidentId } }
+    val filteredDebtResidents = remember(residents, residentFilterQuery) {
+        val q = residentFilterQuery.trim()
+        if (q.isBlank()) residents
+        else residents.filter {
+            it.fullName.contains(q, ignoreCase = true) ||
+                it.houseNumber.contains(q, ignoreCase = true) ||
+                it.apartment.contains(q, ignoreCase = true)
+        }
+    }
+    val visibleDebtResidents = remember(filteredDebtResidents) { filteredDebtResidents.take(40) }
 
     var concept by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
@@ -710,12 +783,24 @@ fun AddDebtDialog(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
+                if (residents.size > 12) {
+                    OutlinedTextField(
+                        value = residentFilterQuery,
+                        onValueChange = { residentFilterQuery = it },
+                        placeholder = { Text("Filtrar residente o unidad...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    )
+                }
+
                 // Resident Selector
                 ExposedDropdownMenuBox(
                     expanded = residentDropdownExpanded,
                     onExpandedChange = { residentDropdownExpanded = !residentDropdownExpanded }
                 ) {
-                    val currentResident = residents.find { it.id == selectedResidentId }
                     OutlinedTextField(
                         value = currentResident?.let { "${it.houseNumber} - ${it.fullName}" } ?: "Seleccionar residente",
                         onValueChange = {},
@@ -730,13 +815,20 @@ fun AddDebtDialog(
                         expanded = residentDropdownExpanded,
                         onDismissRequest = { residentDropdownExpanded = false }
                     ) {
-                        residents.forEach { r ->
+                        visibleDebtResidents.forEach { r ->
                             DropdownMenuItem(
                                 text = { Text("${r.houseNumber} - ${r.fullName}") },
                                 onClick = {
                                     selectedResidentId = r.id
                                     residentDropdownExpanded = false
                                 }
+                            )
+                        }
+                        if (filteredDebtResidents.size > 40) {
+                            DropdownMenuItem(
+                                text = { Text("Mostrando 40 de ${filteredDebtResidents.size} — filtra arriba", fontSize = 11.sp) },
+                                onClick = {},
+                                enabled = false
                             )
                         }
                     }
@@ -896,6 +988,18 @@ fun AddPaymentDialog(
         )
     }
     var residentDropdownExpanded by remember { mutableStateOf(false) }
+    var residentFilterQuery by remember { mutableStateOf("") }
+    val currentRes = remember(selectedResidentId, residents) { residents.find { it.id == selectedResidentId } }
+    val filteredPayResidents = remember(residents, residentFilterQuery) {
+        val q = residentFilterQuery.trim()
+        if (q.isBlank()) residents
+        else residents.filter {
+            it.fullName.contains(q, ignoreCase = true) ||
+                it.houseNumber.contains(q, ignoreCase = true) ||
+                it.apartment.contains(q, ignoreCase = true)
+        }
+    }
+    val visiblePayResidents = remember(filteredPayResidents) { filteredPayResidents.take(40) }
 
     // Active pending debts of this resident
     val residentDebts = remember(selectedResidentId, debts) {
@@ -907,7 +1011,9 @@ fun AddPaymentDialog(
     }
     var debtDropdownExpanded by remember { mutableStateOf(false) }
 
-    val chosenDebt = residentDebts.find { it.id == selectedDebtId }
+    val chosenDebt = remember(residentDebts, selectedDebtId) {
+        residentDebts.find { it.id == selectedDebtId }
+    }
 
     var amountText by remember {
         mutableStateOf(chosenDebt?.let { "%.2f".format(it.remainingBalance) } ?: "")
@@ -938,12 +1044,24 @@ fun AddPaymentDialog(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
+                if (residents.size > 12) {
+                    OutlinedTextField(
+                        value = residentFilterQuery,
+                        onValueChange = { residentFilterQuery = it },
+                        placeholder = { Text("Filtrar residente o unidad...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    )
+                }
+
                 // Resident Selector
                 ExposedDropdownMenuBox(
                     expanded = residentDropdownExpanded,
                     onExpandedChange = { residentDropdownExpanded = !residentDropdownExpanded }
                 ) {
-                    val currentRes = residents.find { it.id == selectedResidentId }
                     OutlinedTextField(
                         value = currentRes?.let { "${it.houseNumber} - ${it.fullName}" } ?: "Seleccionar",
                         onValueChange = {},
@@ -958,7 +1076,7 @@ fun AddPaymentDialog(
                         expanded = residentDropdownExpanded,
                         onDismissRequest = { residentDropdownExpanded = false }
                     ) {
-                        residents.forEach { r ->
+                        visiblePayResidents.forEach { r ->
                             DropdownMenuItem(
                                 text = { Text("${r.houseNumber} - ${r.fullName}") },
                                 onClick = {
@@ -967,6 +1085,13 @@ fun AddPaymentDialog(
                                     amountText = ""
                                     residentDropdownExpanded = false
                                 }
+                            )
+                        }
+                        if (filteredPayResidents.size > 40) {
+                            DropdownMenuItem(
+                                text = { Text("Mostrando 40 de ${filteredPayResidents.size} — filtra arriba", fontSize = 11.sp) },
+                                onClick = {},
+                                enabled = false
                             )
                         }
                     }
@@ -1137,10 +1262,23 @@ fun AddTardinessDialog(
 ) {
     var selectedResidentId by remember { mutableStateOf(residents.firstOrNull()?.id ?: 0L) }
     var residentDropdownExpanded by remember { mutableStateOf(false) }
+    var residentFilterQuery by remember { mutableStateOf("") }
+    val currentRes = remember(selectedResidentId, residents) { residents.find { it.id == selectedResidentId } }
+    val filteredTardinessResidents = remember(residents, residentFilterQuery) {
+        val q = residentFilterQuery.trim()
+        if (q.isBlank()) residents
+        else residents.filter {
+            it.fullName.contains(q, ignoreCase = true) ||
+                it.houseNumber.contains(q, ignoreCase = true) ||
+                it.apartment.contains(q, ignoreCase = true) ||
+                it.building.contains(q, ignoreCase = true)
+        }
+    }
+    val visibleTardinessResidents = remember(filteredTardinessResidents) { filteredTardinessResidents.take(40) }
 
     var reason by remember { mutableStateOf("") }
     var vehiclePlate by remember {
-        mutableStateOf(residents.find { it.id == selectedResidentId }?.vehiclePlates ?: "")
+        mutableStateOf(currentRes?.vehiclePlates ?: "")
     }
     var notes by remember { mutableStateOf("") }
     var reasonError by remember { mutableStateOf(false) }
@@ -1170,11 +1308,35 @@ fun AddTardinessDialog(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
 
+                if (residents.size > 12) {
+                    OutlinedTextField(
+                        value = residentFilterQuery,
+                        onValueChange = {
+                            residentFilterQuery = it
+                            if (!residentDropdownExpanded && it.isNotBlank()) {
+                                residentDropdownExpanded = true
+                            }
+                        },
+                        placeholder = { Text("Filtrar depto, edificio o nombre...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = if (residentFilterQuery.isNotBlank()) {
+                            {
+                                IconButton(onClick = { residentFilterQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Limpiar filtro", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    )
+                }
+
                 ExposedDropdownMenuBox(
                     expanded = residentDropdownExpanded,
                     onExpandedChange = { residentDropdownExpanded = !residentDropdownExpanded }
                 ) {
-                    val currentRes = residents.find { it.id == selectedResidentId }
                     OutlinedTextField(
                         value = currentRes?.let { "${it.houseNumber} - ${it.fullName}" } ?: "Seleccionar",
                         onValueChange = {},
@@ -1189,15 +1351,36 @@ fun AddTardinessDialog(
                         expanded = residentDropdownExpanded,
                         onDismissRequest = { residentDropdownExpanded = false }
                     ) {
-                        residents.forEach { r ->
+                        if (visibleTardinessResidents.isEmpty()) {
                             DropdownMenuItem(
-                                text = { Text("${r.houseNumber} - ${r.fullName}") },
-                                onClick = {
-                                    selectedResidentId = r.id
-                                    vehiclePlate = r.vehiclePlates
-                                    residentDropdownExpanded = false
-                                }
+                                text = { Text("Sin coincidencias", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                onClick = {},
+                                enabled = false
                             )
+                        } else {
+                            visibleTardinessResidents.forEach { r ->
+                                DropdownMenuItem(
+                                    text = { Text("${r.houseNumber} - ${r.fullName}") },
+                                    onClick = {
+                                        selectedResidentId = r.id
+                                        vehiclePlate = r.vehiclePlates
+                                        residentDropdownExpanded = false
+                                    }
+                                )
+                            }
+                            if (filteredTardinessResidents.size > 40) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Mostrando 40 de ${filteredTardinessResidents.size} — filtra arriba para ver más",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {},
+                                    enabled = false
+                                )
+                            }
                         }
                     }
                 }
@@ -1292,7 +1475,7 @@ fun ResidentDetailDialog(
 ) {
     val res = residentWithFinancials.resident
     val isMoroso = residentWithFinancials.isMoroso
-    val resTardiness = tardiness.filter { it.residentId == res.id }
+    val resTardiness = remember(tardiness, res.id) { tardiness.filter { it.residentId == res.id } }
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var showDeleteConfirm by remember { mutableStateOf(false) }

@@ -35,9 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,19 +58,8 @@ fun AuditLogScreen(
     val context = LocalContext.current
     val currentUser by viewModel.currentUser.collectAsState()
     val isAdmin = currentUser?.isAdmin == true
-    val auditLogs by viewModel.allAuditLogs.collectAsState()
-    var searchQuery by remember { mutableStateOf("") }
-
-    val filteredLogs = remember(auditLogs, searchQuery) {
-        if (searchQuery.isBlank()) auditLogs
-        else auditLogs.filter {
-            it.userName.contains(searchQuery, ignoreCase = true) ||
-            it.title.contains(searchQuery, ignoreCase = true) ||
-            it.details.contains(searchQuery, ignoreCase = true) ||
-            it.entityType.contains(searchQuery, ignoreCase = true) ||
-            it.actionType.contains(searchQuery, ignoreCase = true)
-        }
-    }
+    val filteredLogs by viewModel.filteredAuditLogs.collectAsState()
+    val searchQuery by viewModel.auditSearchQuery.collectAsState()
 
     LazyColumn(
         modifier = modifier
@@ -128,12 +114,12 @@ fun AuditLogScreen(
 
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = { viewModel.auditSearchQuery.value = it },
                     label = { Text("Buscar en bitácora por usuario, acción o detalle") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                            IconButton(onClick = { viewModel.auditSearchQuery.value = "" }) {
                                 Icon(Icons.Default.Clear, contentDescription = "Limpiar")
                             }
                         }

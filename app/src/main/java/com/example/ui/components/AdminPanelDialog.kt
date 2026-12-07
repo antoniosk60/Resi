@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.AccessPolicy
 import com.example.data.model.Resident
 import com.example.data.model.ResidentWithFinancials
 import com.example.ui.theme.BrandNavy
@@ -296,7 +297,7 @@ fun AdminPanelDialog(
                             Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Gestionar Cuentas Google ($adminsCount/3 Admins + $capturistasCount/5 Capturistas)",
+                                text = "Gestionar Cuentas Google ($adminsCount/${AccessPolicy.MAX_TOTAL_ADMINS} Admins + $capturistasCount/${AccessPolicy.MAX_CAPTURISTAS} Capturistas)",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )

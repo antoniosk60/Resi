@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AccessPolicy
 import com.example.data.model.ResidentWithFinancials
 import com.example.ui.components.KeyLookupAndValidationPanel
 import com.example.ui.components.StatCard
@@ -92,18 +94,23 @@ fun DashboardScreen(
     val currentUser by viewModel.currentUser.collectAsState()
     val authorizedAccounts by viewModel.authorizedAccounts.collectAsState()
     val isDark by viewModel.isDarkMode.collectAsState()
-    val keySearchQuery by viewModel.keySearchQuery.collectAsState()
     val residents by viewModel.allResidentsWithFinancials.collectAsState()
     val tardiness by viewModel.allTardiness.collectAsState()
 
     val totalResidents = residents.size
-    val morosos = residents.filter { it.isMoroso }
-    val solventes = residents.filter { !it.isMoroso && it.resident.isActive }
-    val adminsCount = maxOf(
-        1,
-        authorizedAccounts.count { it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
-    )
-    val capturistasCount = authorizedAccounts.count { !it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+    val morosos = remember(residents) { residents.filter { it.isMoroso } }
+    val morososPreview = remember(morosos) { morosos.take(25) }
+    val solventesCount = remember(residents) { residents.count { !it.isMoroso && it.resident.isActive } }
+    val recentTardiness = remember(tardiness) { tardiness.take(3) }
+    val adminsCount = remember(authorizedAccounts) {
+        maxOf(
+            1,
+            authorizedAccounts.count { it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+        )
+    }
+    val capturistasCount = remember(authorizedAccounts) {
+        authorizedAccounts.count { !it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+    }
 
     val greenAccent = if (isDark) StatusSolventeGreenDark else StatusSolventeGreen
     val greenBg = if (isDark) StatusSolventeGreenBgDark else StatusSolventeGreenBg
@@ -197,7 +204,7 @@ fun DashboardScreen(
                             ) {
                                 Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Accesos ($adminsCount/3 • $capturistasCount/5)", fontSize = 10.5.sp)
+                                Text("Accesos ($adminsCount/${AccessPolicy.MAX_TOTAL_ADMINS} • $capturistasCount/${AccessPolicy.MAX_CAPTURISTAS})", fontSize = 10.5.sp)
                             }
                         }
                     }
@@ -317,21 +324,12 @@ fun DashboardScreen(
             }
         }
 
-        // PRIMARY FEATURE: Key Lookup & Visual Status Validation Card
+        // PRIMARY FEATURE: Key Lookup & Visual Status Validation Card (isolated state)
         item {
-            KeyLookupAndValidationPanel(
-                query = keySearchQuery,
-                onQueryChange = { viewModel.keySearchQuery.value = it },
+            DashboardKeyLookupSection(
+                viewModel = viewModel,
                 residents = residents,
-                isDark = isDark,
-                onLogAuthorizedVisit = { residentId ->
-                    viewModel.preselectedVisitResidentId.value = residentId
-                    viewModel.showAddVisitDialog.value = true
-                },
-                onLogDeniedAttempt = { residentId ->
-                    viewModel.preselectedVisitResidentId.value = residentId
-                    viewModel.showAddVisitDialog.value = true
-                }
+                isDark = isDark
             )
         }
 
@@ -462,7 +460,7 @@ fun DashboardScreen(
                 )
                 StatCard(
                     title = "Sí Paga",
-                    value = "${solventes.size}",
+                    value = "$solventesCount",
                     subtitle = "Autorizados",
                     icon = Icons.Default.CheckCircle,
                     iconTint = greenAccent,
@@ -528,7 +526,7 @@ fun DashboardScreen(
                 }
             }
         } else {
-            items(morosos) { moroso ->
+            items(morososPreview, key = { it.resident.id }) { moroso ->
                 DelinquentResidentItem(
                     rf = moroso,
                     isDark = isDark,
@@ -555,7 +553,7 @@ fun DashboardScreen(
             }
         }
 
-        if (tardiness.isEmpty()) {
+        if (recentTardiness.isEmpty()) {
             item {
                 Text(
                     "No hay retardos registrados.",
@@ -564,7 +562,7 @@ fun DashboardScreen(
                 )
             }
         } else {
-            items(tardiness.take(3)) { t ->
+            items(recentTardiness, key = { it.id }) { t ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
@@ -593,6 +591,29 @@ fun DashboardScreen(
             }
         }
     }
+}
+
+@Composable
+private fun DashboardKeyLookupSection(
+    viewModel: MainViewModel,
+    residents: List<ResidentWithFinancials>,
+    isDark: Boolean
+) {
+    val keySearchQuery by viewModel.keySearchQuery.collectAsState()
+    KeyLookupAndValidationPanel(
+        query = keySearchQuery,
+        onQueryChange = { viewModel.keySearchQuery.value = it },
+        residents = residents,
+        isDark = isDark,
+        onLogAuthorizedVisit = { residentId ->
+            viewModel.preselectedVisitResidentId.value = residentId
+            viewModel.showAddVisitDialog.value = true
+        },
+        onLogDeniedAttempt = { residentId ->
+            viewModel.preselectedVisitResidentId.value = residentId
+            viewModel.showAddVisitDialog.value = true
+        }
+    )
 }
 
 @Composable

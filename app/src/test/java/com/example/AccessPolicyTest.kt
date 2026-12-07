@@ -11,11 +11,11 @@ import org.junit.Test
 class AccessPolicyTest {
 
     @Test
-    fun `access policy enforces 3 admins (1 primary plus 2 additional) and max 5 capturistas`() {
+    fun `access policy enforces 4 admins (1 primary plus 3 additional) and max 5 capturistas`() {
         assertEquals("angelfernandoantonioflores4@gmail.com", AccessPolicy.ADMIN_EMAIL)
-        assertEquals(2, AccessPolicy.MAX_ADDITIONAL_ADMINS)
-        assertEquals(3, AccessPolicy.MAX_TOTAL_ADMINS)
-        assertEquals(listOf("admin_1", "admin_2"), AccessPolicy.ADDITIONAL_ADMIN_SLOTS)
+        assertEquals(3, AccessPolicy.MAX_ADDITIONAL_ADMINS)
+        assertEquals(4, AccessPolicy.MAX_TOTAL_ADMINS)
+        assertEquals(listOf("admin_1", "admin_2", "admin_3"), AccessPolicy.ADDITIONAL_ADMIN_SLOTS)
         assertEquals(5, AccessPolicy.MAX_CAPTURISTAS)
         assertEquals(listOf("1", "2", "3", "4", "5"), AccessPolicy.CAPTURISTA_SLOTS)
     }

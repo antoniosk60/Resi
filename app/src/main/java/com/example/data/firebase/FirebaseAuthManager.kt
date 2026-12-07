@@ -323,7 +323,7 @@ class FirebaseAuthManager(
 
     /**
      * Serialized verification of whether the signed-in Google account is one of the
-     * up to 3 Administradores (1 principal + 2 adicionales) or up to 5 Capturistas authorized in Firestore.
+     * up to 4 Administradores (1 principal + 3 adicionales) or up to 5 Capturistas authorized in Firestore.
      */
     private suspend fun verifyAndSyncAuthorizedUser(user: FirebaseUser) = verifyMutex.withLock {
         if (auth.currentUser?.uid != user.uid) return@withLock
@@ -472,7 +472,7 @@ class FirebaseAuthManager(
     }
 
     /**
-     * Adds an additional Administrador Google email into one of the 2 fixed admin slots (Admin only).
+     * Adds an additional Administrador Google email into one of the 3 fixed admin slots (Admin only).
      */
     suspend fun addAdminAccount(rawEmail: String, rawDisplayName: String): Result<String> {
         return addAuthorizedAccount(rawEmail, rawDisplayName, UserRole.ADMINISTRADOR)

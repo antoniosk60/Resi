@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.firebase.AuthSessionState
+import com.example.data.model.AccessPolicy
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.BrandNavy
 import com.example.ui.theme.BrandTeal
@@ -212,7 +213,7 @@ fun AuthScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Cupo autorizado: hasta 3 Administradores y hasta 5 Capturistas mediante cuenta de Google.",
+                                    text = "Cupo autorizado: hasta ${AccessPolicy.MAX_TOTAL_ADMINS} Administradores y hasta ${AccessPolicy.MAX_CAPTURISTAS} Capturistas mediante cuenta de Google.",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface

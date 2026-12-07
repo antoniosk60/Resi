@@ -67,19 +67,9 @@ fun TardinessScreen(
     val context = LocalContext.current
     val currentUser by viewModel.currentUser.collectAsState()
     val isAdmin = currentUser?.isAdmin == true
-    val tardinessList by viewModel.allTardiness.collectAsState()
-    var searchQuery by remember { mutableStateOf("") }
+    val filteredList by viewModel.filteredTardiness.collectAsState()
+    val searchQuery by viewModel.tardinessSearchQuery.collectAsState()
     var tardinessPendingDelete by remember { mutableStateOf<Tardiness?>(null) }
-
-    val filteredList = remember(tardinessList, searchQuery) {
-        if (searchQuery.isBlank()) tardinessList
-        else tardinessList.filter {
-            it.residentName.contains(searchQuery, ignoreCase = true) ||
-                it.houseNumber.contains(searchQuery, ignoreCase = true) ||
-                it.reason.contains(searchQuery, ignoreCase = true) ||
-                it.vehiclePlate.contains(searchQuery, ignoreCase = true)
-        }
-    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -163,12 +153,12 @@ fun TardinessScreen(
 
                     OutlinedTextField(
                         value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                        onValueChange = { viewModel.tardinessSearchQuery.value = it },
                         label = { Text("Buscar por residente, casa o motivo") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         trailingIcon = {
                             if (searchQuery.isNotBlank()) {
-                                IconButton(onClick = { searchQuery = "" }) {
+                                IconButton(onClick = { viewModel.tardinessSearchQuery.value = "" }) {
                                     Icon(Icons.Default.Clear, contentDescription = "Limpiar")
                                 }
                             }

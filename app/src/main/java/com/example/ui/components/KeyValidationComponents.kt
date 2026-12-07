@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -83,6 +84,32 @@ sealed class KeyLookupResult {
     data class NotFound(val searchedKey: String) : KeyLookupResult()
 }
 
+class AccessKeyIndex(residents: List<ResidentWithFinancials>) {
+    private val exactMap = HashMap<String, ResidentWithFinancials>(residents.size)
+    private val compactMap = HashMap<String, ResidentWithFinancials>(residents.size)
+
+    init {
+        for (rf in residents) {
+            val code = rf.resident.accessCode.trim().uppercase()
+            if (code.isNotBlank()) {
+                exactMap.putIfAbsent(code, rf)
+                val compact = code.replace("-", "").replace(" ", "")
+                if (compact.isNotBlank()) {
+                    compactMap.putIfAbsent(compact, rf)
+                }
+            }
+        }
+    }
+
+    fun find(rawQuery: String): ResidentWithFinancials? {
+        val trimmed = rawQuery.trim().uppercase()
+        if (trimmed.isBlank()) return null
+        exactMap[trimmed]?.let { return it }
+        val compactQuery = trimmed.replace("-", "").replace(" ", "")
+        return if (compactQuery.length >= 3) compactMap[compactQuery] else null
+    }
+}
+
 fun findResidentByAccessKey(
     rawQuery: String,
     residents: List<ResidentWithFinancials>
@@ -113,12 +140,13 @@ fun findResidentByAccessKey(
 fun evaluateKeyLookup(
     rawQuery: String,
     residents: List<ResidentWithFinancials>,
-    forceShowNotFound: Boolean
+    forceShowNotFound: Boolean,
+    keyIndex: AccessKeyIndex? = null
 ): KeyLookupResult {
     val trimmed = rawQuery.trim()
     if (trimmed.isBlank()) return KeyLookupResult.Idle
 
-    val matched = findResidentByAccessKey(trimmed, residents)
+    val matched = keyIndex?.find(trimmed) ?: findResidentByAccessKey(trimmed, residents)
     return when {
         matched != null && (matched.isMoroso || matched.resident.isMoroso) -> KeyLookupResult.DeniedNonPayment(matched.resident.id)
         matched != null -> KeyLookupResult.Authorized(matched)
@@ -140,8 +168,9 @@ fun KeyLookupAndValidationPanel(
     val focusManager = LocalFocusManager.current
     var forceSubmit by remember { mutableStateOf(false) }
 
-    val lookupResult = remember(query, residents, forceSubmit) {
-        evaluateKeyLookup(query, residents, forceSubmit)
+    val keyIndex = remember(residents) { AccessKeyIndex(residents) }
+    val lookupResult = remember(query, keyIndex, forceSubmit) {
+        evaluateKeyLookup(query, residents, forceSubmit, keyIndex)
     }
 
     ElevatedCard(
@@ -282,7 +311,15 @@ fun KeyLookupAndValidationPanel(
 
             AnimatedContent(
                 targetState = lookupResult,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = { fadeIn(tween(110)) togetherWith fadeOut(tween(90)) },
+                contentKey = { state ->
+                    when (state) {
+                        is KeyLookupResult.Idle -> "idle"
+                        is KeyLookupResult.Authorized -> "auth_${state.residentWithFinancials.resident.id}_${state.residentWithFinancials.isMoroso}"
+                        is KeyLookupResult.DeniedNonPayment -> "denied_${state.residentId}"
+                        is KeyLookupResult.NotFound -> "not_found"
+                    }
+                },
                 label = "key_validation_result_transition"
             ) { result ->
                 when (result) {

@@ -102,20 +102,8 @@ fun MainAppScaffold(
 ) {
     val currentDestination by viewModel.currentDestination.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
-    val authorizedAccounts by viewModel.authorizedAccounts.collectAsState()
     val isDarkMode by viewModel.isDarkMode.collectAsState()
-    val residents by viewModel.allResidentsWithFinancials.collectAsState()
-    val rawResidents by viewModel.allResidents.collectAsState()
-    val allTardiness by viewModel.allTardiness.collectAsState()
-    val allVisits by viewModel.allVisits.collectAsState()
-    val allAuditLogs by viewModel.allAuditLogs.collectAsState()
-
-    val morososCount = residents.count { it.isMoroso }
-    val adminsCount = maxOf(
-        1,
-        authorizedAccounts.count { it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
-    )
-    val capturistasCount = authorizedAccounts.count { !it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+    val morososCount by viewModel.morososCount.collectAsState()
 
     // Dialog states
     val showAddResident by viewModel.showAddResidentDialog.collectAsState()
@@ -124,38 +112,22 @@ fun MainAppScaffold(
     val showAddVisit by viewModel.showAddVisitDialog.collectAsState()
     val preselectedVisitResidentId by viewModel.preselectedVisitResidentId.collectAsState()
     val showManageAccounts by viewModel.showManageAccountsDialog.collectAsState()
-    val isManagingAccounts by viewModel.isManagingAccounts.collectAsState()
     val showAdminPanel by viewModel.showAdminPanelDialog.collectAsState()
-    val isExportingPdf by viewModel.isExportingPdf.collectAsState()
     val showMonthlyClose by viewModel.showMonthlyCloseDialog.collectAsState()
-    val isProcessingMonthlyClose by viewModel.isProcessingMonthlyClose.collectAsState()
     val showPublishUpdate by viewModel.showPublishUpdateDialog.collectAsState()
-    val isPublishingUpdate by viewModel.isPublishingUpdate.collectAsState()
     val appUpdateConfig by viewModel.appUpdateConfig.collectAsState()
     val dismissedUpdateVersionCode by viewModel.dismissedUpdateVersionCode.collectAsState()
     val selectedResident by viewModel.selectedResident.collectAsState()
 
-    val activeUpdateBanner = appUpdateConfig?.takeIf { config ->
-        config.isUpdateAvailableFor(BuildConfig.VERSION_CODE) &&
-            (config.isMandatory || dismissedUpdateVersionCode != config.latestVersionCode)
+    val activeUpdateBanner = remember(appUpdateConfig, dismissedUpdateVersionCode) {
+        appUpdateConfig?.takeIf { config ->
+            config.isUpdateAvailableFor(BuildConfig.VERSION_CODE) &&
+                (config.isMandatory || dismissedUpdateVersionCode != config.latestVersionCode)
+        }
     }
 
     val showExcelImport by viewModel.showExcelImportDialog.collectAsState()
     val excelImportResult by viewModel.excelImportResult.collectAsState()
-    val isImportingExcel by viewModel.isImportingExcel.collectAsState()
-    val isSyncing by viewModel.isSyncing.collectAsState()
-    val syncHealth by viewModel.syncHealth.collectAsState()
-
-    val syncBadgeColor = when {
-        syncHealth.hasPendingWrites || syncHealth.isFromCache -> Color(0xFFF59E0B)
-        else -> Color(0xFF30D158)
-    }
-    val syncBadgeLabel = when {
-        isSyncing -> "Sincronizando"
-        syncHealth.hasPendingWrites -> "Pendiente"
-        syncHealth.isFromCache -> "Caché local"
-        else -> "En vivo"
-    }
 
     val context = LocalContext.current
     val excelPickerLauncher = rememberLauncherForActivityResult(
@@ -176,13 +148,15 @@ fun MainAppScaffold(
         viewModel.setDestination(AppDestination.DASHBOARD)
     }
 
-    val navItems = listOf(
-        NavItem(AppDestination.DASHBOARD, Icons.Default.Dashboard, "Inicio"),
-        NavItem(AppDestination.VISITS, Icons.Default.Security, "Accesos"),
-        NavItem(AppDestination.RESIDENTS, Icons.Default.People, "Residentes"),
-        NavItem(AppDestination.TARDINESS, Icons.Default.Schedule, "Retardos"),
-        NavItem(AppDestination.AUDIT, Icons.Default.History, "Auditoría")
-    )
+    val navItems = remember {
+        listOf(
+            NavItem(AppDestination.DASHBOARD, Icons.Default.Dashboard, "Inicio"),
+            NavItem(AppDestination.VISITS, Icons.Default.Security, "Accesos"),
+            NavItem(AppDestination.RESIDENTS, Icons.Default.People, "Residentes"),
+            NavItem(AppDestination.TARDINESS, Icons.Default.Schedule, "Retardos"),
+            NavItem(AppDestination.AUDIT, Icons.Default.History, "Auditoría")
+        )
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 720.dp
@@ -209,40 +183,11 @@ fun MainAppScaffold(
                                 fontSize = 9.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                color = Color.White.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .testTag("rail_sync_status")
-                                    .clickable { viewModel.refreshSync() }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                ) {
-                                    if (isSyncing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(9.dp),
-                                            color = Color(0xFF64D2FF),
-                                            strokeWidth = 1.5.dp
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(syncBadgeColor)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = syncBadgeLabel,
-                                        color = Color.White,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
+                            SyncStatusPill(
+                                viewModel = viewModel,
+                                fontSizeSp = 8.5f,
+                                modifier = Modifier.testTag("rail_sync_status")
+                            )
                         }
                     }
                 ) {
@@ -361,40 +306,11 @@ fun MainAppScaffold(
                                         color = Color.White
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.18f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .testTag("appbar_sync_badge")
-                                            .clickable { viewModel.refreshSync() }
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            if (isSyncing) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(9.dp),
-                                                    color = Color(0xFF64D2FF),
-                                                    strokeWidth = 1.5.dp
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(7.dp)
-                                                        .clip(CircleShape)
-                                                        .background(syncBadgeColor)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = syncBadgeLabel,
-                                                color = Color.White,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
+                                    SyncStatusPill(
+                                        viewModel = viewModel,
+                                        fontSizeSp = 9f,
+                                        modifier = Modifier.testTag("appbar_sync_badge")
+                                    )
                                 }
                                 Text(
                                     text = "Yaotecatl • ${currentUser?.email ?: ""}",
@@ -411,24 +327,7 @@ fun MainAppScaffold(
                             actionIconContentColor = Color.White
                         ),
                         actions = {
-                            IconButton(
-                                onClick = { viewModel.refreshSync() },
-                                modifier = Modifier.testTag("manual_sync_button")
-                            ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Sync,
-                                        contentDescription = "Sincronizar ahora con todos los dispositivos",
-                                        tint = Color.White
-                                    )
-                                }
-                            }
+                            ManualSyncActionButton(viewModel = viewModel)
 
                             IconButton(
                                 onClick = { viewModel.toggleDarkMode() },
@@ -556,6 +455,7 @@ fun MainAppScaffold(
         }
 
         if (showAddVisit) {
+            val residents by viewModel.allResidentsWithFinancials.collectAsState()
             AddVisitDialog(
                 residents = residents,
                 preselectedResidentId = preselectedVisitResidentId,
@@ -580,6 +480,7 @@ fun MainAppScaffold(
         }
 
         if (showAddTardiness) {
+            val rawResidents by viewModel.allResidents.collectAsState()
             AddTardinessDialog(
                 residents = rawResidents,
                 onDismiss = { viewModel.showAddTardinessDialog.value = false },
@@ -590,6 +491,7 @@ fun MainAppScaffold(
         }
 
         selectedResident?.let { rf ->
+            val allTardiness by viewModel.allTardiness.collectAsState()
             ResidentDetailDialog(
                 residentWithFinancials = rf,
                 tardiness = allTardiness,
@@ -609,6 +511,19 @@ fun MainAppScaffold(
         }
 
         if (showAdminPanel && currentUser?.isAdmin == true) {
+            val residents by viewModel.allResidentsWithFinancials.collectAsState()
+            val allTardiness by viewModel.allTardiness.collectAsState()
+            val allVisits by viewModel.allVisits.collectAsState()
+            val allAuditLogs by viewModel.allAuditLogs.collectAsState()
+            val authorizedAccounts by viewModel.authorizedAccounts.collectAsState()
+            val isExportingPdf by viewModel.isExportingPdf.collectAsState()
+            val adminsCount = remember(authorizedAccounts) {
+                maxOf(1, authorizedAccounts.count { it.role.name.equals("ADMINISTRADOR", ignoreCase = true) })
+            }
+            val capturistasCount = remember(authorizedAccounts) {
+                authorizedAccounts.count { !it.role.name.equals("ADMINISTRADOR", ignoreCase = true) }
+            }
+
             AdminPanelDialog(
                 residents = residents,
                 tardinessCount = allTardiness.size,
@@ -658,6 +573,12 @@ fun MainAppScaffold(
         }
 
         if (showMonthlyClose && currentUser?.isAdmin == true) {
+            val residents by viewModel.allResidentsWithFinancials.collectAsState()
+            val allVisits by viewModel.allVisits.collectAsState()
+            val allTardiness by viewModel.allTardiness.collectAsState()
+            val allAuditLogs by viewModel.allAuditLogs.collectAsState()
+            val isProcessingMonthlyClose by viewModel.isProcessingMonthlyClose.collectAsState()
+
             MonthlyCloseDialog(
                 allResidents = residents,
                 allVisits = allVisits,
@@ -685,6 +606,9 @@ fun MainAppScaffold(
         }
 
         if (showManageAccounts && currentUser?.isAdmin == true) {
+            val authorizedAccounts by viewModel.authorizedAccounts.collectAsState()
+            val isManagingAccounts by viewModel.isManagingAccounts.collectAsState()
+
             AuthorizedAccountsDialog(
                 accounts = authorizedAccounts,
                 currentUserEmail = currentUser?.email ?: "",
@@ -697,6 +621,8 @@ fun MainAppScaffold(
         }
 
         if (showPublishUpdate && currentUser?.isAdmin == true) {
+            val isPublishingUpdate by viewModel.isPublishingUpdate.collectAsState()
+
             PublishAppUpdateDialog(
                 currentPublished = appUpdateConfig,
                 installedVersionCode = BuildConfig.VERSION_CODE,
@@ -710,12 +636,90 @@ fun MainAppScaffold(
         }
 
         if (showExcelImport && excelImportResult != null) {
+            val isImportingExcel by viewModel.isImportingExcel.collectAsState()
+
             ExcelImportDialog(
                 importResult = excelImportResult!!,
                 isImporting = isImportingExcel,
                 onConfirmImport = { viewModel.confirmExcelImport() },
                 onDownloadTemplate = { viewModel.shareSampleTemplate(context) },
                 onDismiss = { viewModel.dismissExcelImport() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncStatusPill(
+    viewModel: MainViewModel,
+    fontSizeSp: Float,
+    modifier: Modifier = Modifier
+) {
+    val isSyncing by viewModel.isSyncing.collectAsState()
+    val syncHealth by viewModel.syncHealth.collectAsState()
+    val syncBadgeColor = when {
+        syncHealth.hasPendingWrites || syncHealth.isFromCache -> Color(0xFFF59E0B)
+        else -> Color(0xFF30D158)
+    }
+    val syncBadgeLabel = when {
+        isSyncing -> "Sincronizando"
+        syncHealth.hasPendingWrites -> "Pendiente"
+        syncHealth.isFromCache -> "Caché local"
+        else -> "En vivo"
+    }
+
+    Surface(
+        color = Color.White.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.clickable { viewModel.refreshSync() }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+        ) {
+            if (isSyncing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(9.dp),
+                    color = Color(0xFF64D2FF),
+                    strokeWidth = 1.5.dp
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(syncBadgeColor)
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = syncBadgeLabel,
+                color = Color.White,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualSyncActionButton(viewModel: MainViewModel) {
+    val isSyncing by viewModel.isSyncing.collectAsState()
+    IconButton(
+        onClick = { viewModel.refreshSync() },
+        modifier = Modifier.testTag("manual_sync_button")
+    ) {
+        if (isSyncing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = Color.White,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Sync,
+                contentDescription = "Sincronizar ahora con todos los dispositivos",
+                tint = Color.White
             )
         }
     }

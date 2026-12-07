@@ -15,13 +15,17 @@ import com.example.data.model.Visit
 import com.example.data.model.VisitAccessStatus
 import com.example.util.ExcelResidentRow
 import com.google.android.gms.tasks.Task
+import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +33,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -100,105 +107,81 @@ class FirestoreResiRepository(
     private val appConfigCollection = firestore.collection("app_config")
 
     // =========================================================================
-    // REAL-TIME FLOWS (Multi-Device Cloud Sync)
+    // REAL-TIME FLOWS (Multi-Device Cloud Sync, Offloaded to Dispatchers.Default)
     // =========================================================================
 
-    val residentsFlow: Flow<List<Resident>> = callbackFlow {
-        val listener = residentsCollection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> CollectionReference.observeMappedList(
+        opPath: String,
+        includeMetadata: Boolean = false,
+        onSnapshotMetadata: ((QuerySnapshot) -> Unit)? = null,
+        mapper: (QuerySnapshot) -> List<T>
+    ): Flow<List<T>> = callbackFlow {
+        var hasEmitted = false
+        val metadataMode = if (includeMetadata) MetadataChanges.INCLUDE else MetadataChanges.EXCLUDE
+        val listener = addSnapshotListener(metadataMode) { snapshot, error ->
             if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, "residents")
+                handleFirestoreError(error, OperationType.LIST, opPath)
                 close(error)
                 return@addSnapshotListener
             }
             if (snapshot != null) {
-                _syncHealth.value = SyncHealthState(
-                    isFromCache = snapshot.metadata.isFromCache,
-                    hasPendingWrites = snapshot.metadata.hasPendingWrites(),
-                    lastSyncedMillis = if (!snapshot.metadata.isFromCache) System.currentTimeMillis() else _syncHealth.value.lastSyncedMillis
-                )
+                onSnapshotMetadata?.invoke(snapshot)
+                // Avoid re-parsing and recomposing entire lists on metadata-only server acks
+                if (!hasEmitted || snapshot.getDocumentChanges(MetadataChanges.EXCLUDE).isNotEmpty()) {
+                    hasEmitted = true
+                    trySend(snapshot)
+                }
             }
-            val list = snapshot?.documents?.mapNotNull { it.toResident() }
-                ?.sortedBy { it.fullName } ?: emptyList()
-            trySend(list)
         }
         awaitClose { listener.remove() }
     }
+        .conflate()
+        .mapLatest { snapshot -> mapper(snapshot) }
+        .flowOn(Dispatchers.Default)
 
-    val debtsFlow: Flow<List<Debt>> = callbackFlow {
-        val listener = debtsCollection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, "debts")
-                close(error)
-                return@addSnapshotListener
-            }
-            val list = snapshot?.documents?.mapNotNull { it.toDebt() }
-                ?.sortedByDescending { it.createdAtMillis } ?: emptyList()
-            trySend(list)
+    val residentsFlow: Flow<List<Resident>> = residentsCollection.observeMappedList(
+        opPath = "residents",
+        includeMetadata = true,
+        onSnapshotMetadata = { snapshot ->
+            _syncHealth.value = SyncHealthState(
+                isFromCache = snapshot.metadata.isFromCache,
+                hasPendingWrites = snapshot.metadata.hasPendingWrites(),
+                lastSyncedMillis = if (!snapshot.metadata.isFromCache) System.currentTimeMillis() else _syncHealth.value.lastSyncedMillis
+            )
         }
-        awaitClose { listener.remove() }
+    ) { snapshot ->
+        snapshot.documents.mapNotNull { it.toResident() }.sortedBy { it.fullName }
     }
 
-    val paymentsFlow: Flow<List<Payment>> = callbackFlow {
-        val listener = paymentsCollection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, "payments")
-                close(error)
-                return@addSnapshotListener
-            }
-            val list = snapshot?.documents?.mapNotNull { it.toPayment() }
-                ?.sortedByDescending { it.paymentDateMillis } ?: emptyList()
-            trySend(list)
-        }
-        awaitClose { listener.remove() }
+    val debtsFlow: Flow<List<Debt>> = debtsCollection.observeMappedList(opPath = "debts") { snapshot ->
+        snapshot.documents.mapNotNull { it.toDebt() }.sortedByDescending { it.createdAtMillis }
     }
 
-    val tardinessFlow: Flow<List<Tardiness>> = callbackFlow {
-        val listener = tardinessCollection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, "tardiness")
-                close(error)
-                return@addSnapshotListener
-            }
-            val list = snapshot?.documents?.mapNotNull { it.toTardiness() }
-                ?.sortedByDescending { it.timestampMillis } ?: emptyList()
-            trySend(list)
-        }
-        awaitClose { listener.remove() }
+    val paymentsFlow: Flow<List<Payment>> = paymentsCollection.observeMappedList(opPath = "payments") { snapshot ->
+        snapshot.documents.mapNotNull { it.toPayment() }.sortedByDescending { it.paymentDateMillis }
     }
 
-    val auditLogsFlow: Flow<List<AuditLog>> = callbackFlow {
-        val listener = auditLogsCollection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, "audit_logs")
-                close(error)
-                return@addSnapshotListener
-            }
-            val list = snapshot?.documents?.mapNotNull { it.toAuditLog() }
-                ?.sortedByDescending { it.timestampMillis } ?: emptyList()
-            trySend(list)
-        }
-        awaitClose { listener.remove() }
+    val tardinessFlow: Flow<List<Tardiness>> = tardinessCollection.observeMappedList(opPath = "tardiness") { snapshot ->
+        snapshot.documents.mapNotNull { it.toTardiness() }.sortedByDescending { it.timestampMillis }
     }
 
-    val visitsFlow: Flow<List<Visit>> = callbackFlow {
-        val listener = visitsCollection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (error != null) {
-                handleFirestoreError(error, OperationType.LIST, "visits")
-                close(error)
-                return@addSnapshotListener
-            }
-            if (snapshot != null) {
-                _syncHealth.value = _syncHealth.value.copy(
-                    isFromCache = snapshot.metadata.isFromCache,
-                    hasPendingWrites = snapshot.metadata.hasPendingWrites() || _syncHealth.value.hasPendingWrites,
-                    lastSyncedMillis = if (!snapshot.metadata.isFromCache) System.currentTimeMillis() else _syncHealth.value.lastSyncedMillis
-                )
-            }
-            val list = snapshot?.documents?.mapNotNull { it.toVisit() }
-                ?.sortedByDescending { it.entryTimestampMillis } ?: emptyList()
-            trySend(list)
+    val auditLogsFlow: Flow<List<AuditLog>> = auditLogsCollection.observeMappedList(opPath = "audit_logs") { snapshot ->
+        snapshot.documents.mapNotNull { it.toAuditLog() }.sortedByDescending { it.timestampMillis }
+    }
+
+    val visitsFlow: Flow<List<Visit>> = visitsCollection.observeMappedList(
+        opPath = "visits",
+        includeMetadata = true,
+        onSnapshotMetadata = { snapshot ->
+            _syncHealth.value = _syncHealth.value.copy(
+                isFromCache = snapshot.metadata.isFromCache,
+                hasPendingWrites = snapshot.metadata.hasPendingWrites() || _syncHealth.value.hasPendingWrites,
+                lastSyncedMillis = if (!snapshot.metadata.isFromCache) System.currentTimeMillis() else _syncHealth.value.lastSyncedMillis
+            )
         }
-        awaitClose { listener.remove() }
+    ) { snapshot ->
+        snapshot.documents.mapNotNull { it.toVisit() }.sortedByDescending { it.entryTimestampMillis }
     }
 
     val appUpdateConfigFlow: Flow<AppUpdateConfig?> = callbackFlow {
@@ -218,22 +201,37 @@ class FirestoreResiRepository(
     val residentsWithFinancialsFlow: Flow<List<ResidentWithFinancials>> =
         combine(residentsFlow, debtsFlow, paymentsFlow, tardinessFlow) { residents, debts, payments, tardiness ->
             val now = System.currentTimeMillis()
+            val debtsByResident = if (debts.isEmpty()) emptyMap() else debts.filter { !it.isCanceled }.groupBy { it.residentId }
+            val lastPaymentByResident = if (payments.isEmpty()) emptyMap() else buildMap<Long, Long>(payments.size) {
+                for (p in payments) {
+                    val prev = this[p.residentId]
+                    if (prev == null || p.paymentDateMillis > prev) {
+                        this[p.residentId] = p.paymentDateMillis
+                    }
+                }
+            }
+            val tardinessCountByResident = if (tardiness.isEmpty()) emptyMap() else tardiness.groupingBy { it.residentId }.eachCount()
+
             residents.map { res ->
-                val resDebts = debts.filter { it.residentId == res.id && !it.isCanceled }
-                val resPayments = payments.filter { it.residentId == res.id }
-                val resTardiness = tardiness.filter { it.residentId == res.id }
+                val resDebts = debtsByResident[res.id].orEmpty()
+                var totalDebts = 0.0
+                var totalPaid = 0.0
+                var overdueDebtsCount = 0
+                var overdueAmount = 0.0
+                var activeDebtsCount = 0
 
-                val totalDebts = resDebts.sumOf { it.amount }
-                val totalPaid = resDebts.sumOf { it.paidAmount }
+                for (d in resDebts) {
+                    totalDebts += d.amount
+                    totalPaid += d.paidAmount
+                    if (!d.isPaid) activeDebtsCount++
+                    if (d.isOverdue(now)) {
+                        overdueDebtsCount++
+                        overdueAmount += d.remainingBalance
+                    }
+                }
+
                 val balance = maxOf(0.0, totalDebts - totalPaid)
-
-                val overdueDebts = resDebts.filter { it.isOverdue(now) }
-                val overdueDebtsCount = overdueDebts.size
-                val overdueAmount = overdueDebts.sumOf { it.remainingBalance }
                 val isMoroso = res.isMoroso || (overdueDebtsCount > 0 && overdueAmount > 0.001)
-
-                val activeDebtsCount = resDebts.count { !it.isPaid }
-                val lastPayment = resPayments.maxByOrNull { it.paymentDateMillis }?.paymentDateMillis
 
                 ResidentWithFinancials(
                     resident = res,
@@ -244,11 +242,11 @@ class FirestoreResiRepository(
                     overdueAmount = overdueAmount,
                     isMoroso = isMoroso,
                     activeDebtsCount = activeDebtsCount,
-                    tardinessCount = resTardiness.size,
-                    lastPaymentDateMillis = lastPayment
+                    tardinessCount = tardinessCountByResident[res.id] ?: 0,
+                    lastPaymentDateMillis = lastPaymentByResident[res.id]
                 )
             }
-        }
+        }.flowOn(Dispatchers.Default)
 
     // =========================================================================
     // RESIDENTS OPERATIONS (Synced to Firestore)
@@ -739,15 +737,13 @@ class FirestoreResiRepository(
         return newId
     }
 
-    suspend fun registerVisitExit(visitId: Long, currentUser: AppUser) {
+    suspend fun registerVisitExit(visitId: Long, currentUser: AppUser, cachedVisit: Visit? = null) {
         val now = System.currentTimeMillis()
         val path = "visits/visit_$visitId"
-        val visitDoc = visitsCollection.document("visit_$visitId").get().await()
-        val visit = visitDoc.toVisit()
+        val visit = cachedVisit ?: visitsCollection.document("visit_$visitId").get().await().toVisit()
         if (visit != null) {
-            val updated = visit.copy(exitTimestampMillis = now)
             commitWithOfflineQueue(
-                visitsCollection.document("visit_$visitId").set(updated.toMap(), SetOptions.merge()),
+                visitsCollection.document("visit_$visitId").update("exitTimestampMillis", now),
                 OperationType.UPDATE,
                 path
             )

@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // AUTHENTICATION & 3-ADMIN (1 PRIMARY + 2 ADDITIONAL) + 5-CAPTURISTAS ACCESS
+    // AUTHENTICATION & 4-ADMIN (1 PRIMARY + 3 ADDITIONAL) + 5-CAPTURISTAS ACCESS
     // =========================================================================
 
     function adminEmail() {
@@ -38,7 +38,7 @@ service cloud.firestore {
         && authEmail() != adminEmail()
         && exists(/databases/$(database)/documents/authorized_users/$(authEmail()))
         && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.role == 'ADMINISTRADOR'
-        && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.slotId in ['admin_1', 'admin_2'];
+        && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.slotId in ['admin_1', 'admin_2', 'admin_3'];
     }
 
     function isAuthorizedCapturista() {
@@ -147,13 +147,13 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // AUTHORIZED GOOGLE ACCOUNTS (1 PRIMARY + 2 ADDITIONAL ADMINS, 5 CAPTURISTAS)
+    // AUTHORIZED GOOGLE ACCOUNTS (1 PRIMARY + 3 ADDITIONAL ADMINS, 5 CAPTURISTAS)
     // =========================================================================
 
     match /admin_slots/{slotId} {
       allow read: if isAuthorizedStaff();
       allow create: if isAdmin()
-        && slotId in ['admin_1', 'admin_2']
+        && slotId in ['admin_1', 'admin_2', 'admin_3']
         && request.resource.data.keys().hasAll(['email', 'slotId', 'assignedAtMillis'])
         && request.resource.data.keys().hasOnly(['email', 'slotId', 'assignedAtMillis'])
         && request.resource.data.email is string
@@ -164,7 +164,7 @@ service cloud.firestore {
         && request.resource.data.slotId == slotId
         && request.resource.data.assignedAtMillis is int;
       allow update: if false;
-      allow delete: if isAdmin() && slotId in ['admin_1', 'admin_2'];
+      allow delete: if isAdmin() && slotId in ['admin_1', 'admin_2', 'admin_3'];
     }
 
     match /capturista_slots/{slotId} {
@@ -189,7 +189,7 @@ service cloud.firestore {
 
       // Create:
       // - Primary bootstrapped Admin initializes their own doc with role ADMINISTRADOR and slotId '0'.
-      // - Any Admin may add up to 2 additional Admins, bound atomically to unoccupied admin_slots ('admin_1', 'admin_2').
+      // - Any Admin may add up to 3 additional Admins, bound atomically to unoccupied admin_slots ('admin_1', 'admin_2', 'admin_3').
       // - Any Admin may add up to 5 Capturistas, bound atomically to unoccupied capturista_slots ('1'..'5').
       allow create: if isValidAuthorizedUser(request.resource.data, emailKey)
         && emailKey == emailKey.lower()
@@ -203,7 +203,7 @@ service cloud.firestore {
             isAdmin()
             && emailKey != adminEmail()
             && request.resource.data.role == 'ADMINISTRADOR'
-            && request.resource.data.slotId in ['admin_1', 'admin_2']
+            && request.resource.data.slotId in ['admin_1', 'admin_2', 'admin_3']
             && existsAfter(/databases/$(database)/documents/admin_slots/$(request.resource.data.slotId))
             && getAfter(/databases/$(database)/documents/admin_slots/$(request.resource.data.slotId)).data.email == emailKey
           ) || (

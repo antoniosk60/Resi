@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ResidentWithFinancials
 import com.example.data.model.Visit
 import com.example.data.model.VisitAccessStatus
 import com.example.ui.components.AuthorizedKeyResultCard
@@ -94,10 +95,19 @@ fun VisitsScreen(
     val residents by viewModel.allResidentsWithFinancials.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val isAdmin = currentUser?.isAdmin == true
-    val keySearchQuery by viewModel.keySearchQuery.collectAsState()
     val searchQuery by viewModel.visitSearchQuery.collectAsState()
     val filterStatus by viewModel.visitFilterStatus.collectAsState()
     val isDark by viewModel.isDarkMode.collectAsState()
+
+    val insideCount = remember(allVisits) { allVisits.count { it.isInside } }
+    val filterOptions = remember(allVisits.size, insideCount) {
+        listOf(
+            "TODOS" to "Todos (${allVisits.size})",
+            "ACTIVOS" to "Adentro ($insideCount)",
+            "PERMITIDOS" to "Con Clave",
+            "MOROSOS" to "Acceso Denegado"
+        )
+    }
 
     val context = LocalContext.current
     val excelPickerLauncher = rememberLauncherForActivityResult(
@@ -111,15 +121,16 @@ fun VisitsScreen(
     var selectedBuilding by remember { mutableStateOf("") }
     var selectedApartment by remember { mutableStateOf("") }
 
-    val availableBuildings = remember(residents) {
-        residents.map { it.resident.building.ifBlank { "Edificio General" } }.distinct().sorted()
+    val availableBuildings = remember(showBuildingLookup, residents) {
+        if (!showBuildingLookup) emptyList()
+        else residents.map { it.resident.building.ifBlank { "Edificio General" } }.distinct().sorted()
     }
 
-    val verifiedResident = remember(selectedBuilding, selectedApartment, residents) {
-        if (selectedBuilding.isNotBlank() && selectedApartment.isNotBlank()) {
+    val verifiedResident = remember(showBuildingLookup, selectedBuilding, selectedApartment, residents) {
+        if (showBuildingLookup && selectedBuilding.isNotBlank() && selectedApartment.isNotBlank()) {
             residents.find {
                 it.resident.building.equals(selectedBuilding, ignoreCase = true) &&
-                        it.resident.apartment.equals(selectedApartment, ignoreCase = true)
+                    it.resident.apartment.equals(selectedApartment, ignoreCase = true)
             }
         } else null
     }
@@ -272,19 +283,10 @@ fun VisitsScreen(
             // PRIMARY KEY LOOKUP & VISUAL STATUS VALIDATION PANEL
             // =================================================================
             item {
-                KeyLookupAndValidationPanel(
-                    query = keySearchQuery,
-                    onQueryChange = { viewModel.keySearchQuery.value = it },
+                VisitsKeyLookupSection(
+                    viewModel = viewModel,
                     residents = residents,
-                    isDark = isDark,
-                    onLogAuthorizedVisit = { residentId ->
-                        viewModel.preselectedVisitResidentId.value = residentId
-                        viewModel.showAddVisitDialog.value = true
-                    },
-                    onLogDeniedAttempt = { residentId ->
-                        viewModel.preselectedVisitResidentId.value = residentId
-                        viewModel.showAddVisitDialog.value = true
-                    }
+                    isDark = isDark
                 )
             }
 
@@ -471,12 +473,6 @@ fun VisitsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val filterOptions = listOf(
-                            "TODOS" to "Todos (${allVisits.size})",
-                            "ACTIVOS" to "Adentro (${allVisits.count { it.isInside }})",
-                            "PERMITIDOS" to "Con Clave",
-                            "MOROSOS" to "Acceso Denegado"
-                        )
                         filterOptions.forEach { (key, label) ->
                             FilterChip(
                                 selected = filterStatus == key,
@@ -539,6 +535,29 @@ fun VisitsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun VisitsKeyLookupSection(
+    viewModel: MainViewModel,
+    residents: List<ResidentWithFinancials>,
+    isDark: Boolean
+) {
+    val keySearchQuery by viewModel.keySearchQuery.collectAsState()
+    KeyLookupAndValidationPanel(
+        query = keySearchQuery,
+        onQueryChange = { viewModel.keySearchQuery.value = it },
+        residents = residents,
+        isDark = isDark,
+        onLogAuthorizedVisit = { residentId ->
+            viewModel.preselectedVisitResidentId.value = residentId
+            viewModel.showAddVisitDialog.value = true
+        },
+        onLogDeniedAttempt = { residentId ->
+            viewModel.preselectedVisitResidentId.value = residentId
+            viewModel.showAddVisitDialog.value = true
+        }
+    )
 }
 
 @Composable

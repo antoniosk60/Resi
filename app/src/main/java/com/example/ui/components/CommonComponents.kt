@@ -73,15 +73,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val currencyFormat = NumberFormat.getCurrencyInstance(Locale("es", "MX")).apply {
-    maximumFractionDigits = 2
+private val currencyFormat = ThreadLocal.withInitial {
+    NumberFormat.getCurrencyInstance(Locale("es", "MX")).apply {
+        maximumFractionDigits = 2
+    }
 }
-private val dateFormatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-private val dateTimeFormatter = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+private val dateFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+}
+private val dateTimeFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+}
 
-fun formatMoney(amount: Double): String = currencyFormat.format(amount)
-fun formatDate(millis: Long): String = dateFormatter.format(Date(millis))
-fun formatDateTime(millis: Long): String = dateTimeFormatter.format(Date(millis))
+fun formatMoney(amount: Double): String = currencyFormat.get()?.format(amount) ?: "$amount"
+fun formatDate(millis: Long): String = dateFormatter.get()?.format(Date(millis)) ?: ""
+fun formatDateTime(millis: Long): String = dateTimeFormatter.get()?.format(Date(millis)) ?: ""
 
 @Composable
 fun ResidentStatusBadge(
@@ -217,7 +223,7 @@ fun StatCard(
 }
 
 /**
- * Admin-only dialog to manage up to 2 additional Administradores (same permissions as primary)
+ * Admin-only dialog to manage up to 3 additional Administradores (same permissions as primary)
  * and up to 5 Capturistas Google accounts.
  */
 @Composable
@@ -336,7 +342,7 @@ fun AuthorizedAccountsDialog(
                     }
                 }
 
-                // Up to 2 Additional Administradores
+                // Up to 3 Additional Administradores
                 if (additionalAdmins.isEmpty()) {
                     Text(
                         text = "Puedes agregar hasta ${AccessPolicy.MAX_ADDITIONAL_ADMINS} administradores adicionales con los mismos permisos totales.",
@@ -440,7 +446,7 @@ fun AuthorizedAccountsDialog(
 
                 if (capturistas.isEmpty()) {
                     Text(
-                        text = "No hay capturistas registrados todavía. Agrega hasta 5 cuentas de Google.",
+                        text = "No hay capturistas registrados todavía. Agrega hasta ${AccessPolicy.MAX_CAPTURISTAS} cuentas de Google.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -463,7 +469,7 @@ fun AuthorizedAccountsDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${acc.displayName} (Espacio ${acc.slotId}/5)",
+                                        text = "${acc.displayName} (Espacio ${acc.slotId}/${AccessPolicy.MAX_CAPTURISTAS})",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
@@ -611,9 +617,9 @@ fun AuthorizedAccountsDialog(
                     }
                     val buttonText = when {
                         selectedRole == UserRole.ADMINISTRADOR && canAddMoreAdmins -> "Autorizar Administrador"
-                        selectedRole == UserRole.ADMINISTRADOR -> "Límite 2/2 Admins adicionales alcanzado"
+                        selectedRole == UserRole.ADMINISTRADOR -> "Límite ${AccessPolicy.MAX_ADDITIONAL_ADMINS}/${AccessPolicy.MAX_ADDITIONAL_ADMINS} Admins adicionales alcanzado"
                         canAddMoreCapturistas -> "Autorizar Capturista"
-                        else -> "Límite 5/5 Capturistas alcanzado"
+                        else -> "Límite ${AccessPolicy.MAX_CAPTURISTAS}/${AccessPolicy.MAX_CAPTURISTAS} Capturistas alcanzado"
                     }
                     Text(
                         text = buttonText,

@@ -51,8 +51,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,7 +81,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val firebaseUser: StateFlow<FirebaseUser?> = authManager.firebaseUser
     val isAuthenticating: StateFlow<Boolean> = authManager.isAuthenticating
 
-    // Authorized Google accounts stream (up to 3 Administradores + up to 5 Capturistas, Admin only)
+    // Authorized Google accounts stream (up to 4 Administradores + up to 5 Capturistas, Admin only)
     val authorizedAccounts: StateFlow<List<AuthorizedAccount>> = authSessionState
         .flatMapLatest { state ->
             if (state is AuthSessionState.Authorized && state.user.isAdmin) {
@@ -196,6 +199,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val morososCount: StateFlow<Int> = allResidentsWithFinancials
+        .map { list -> list.count { it.isMoroso } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val appUpdateConfig: StateFlow<AppUpdateConfig?> = authSessionState
         .flatMapLatest { state ->
             if (state is AuthSessionState.Authorized) {
@@ -215,6 +224,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val preselectedVisitResidentId = MutableStateFlow<Long?>(null)
     val visitSearchQuery = MutableStateFlow("")
     val visitFilterStatus = MutableStateFlow("TODOS")
+    val tardinessSearchQuery = MutableStateFlow("")
+    val auditSearchQuery = MutableStateFlow("")
 
     val filteredVisits: StateFlow<List<Visit>> =
         combine(allVisits, visitSearchQuery, visitFilterStatus) { visits, query, statusFilter ->
@@ -235,7 +246,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 matchesText && matchesStatus
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val filteredTardiness: StateFlow<List<Tardiness>> =
+        combine(allTardiness, tardinessSearchQuery) { list, query ->
+            if (query.isBlank()) list
+            else list.filter {
+                it.residentName.contains(query, ignoreCase = true) ||
+                    it.houseNumber.contains(query, ignoreCase = true) ||
+                    it.reason.contains(query, ignoreCase = true) ||
+                    it.vehiclePlate.contains(query, ignoreCase = true)
+            }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val filteredAuditLogs: StateFlow<List<AuditLog>> =
+        combine(allAuditLogs, auditSearchQuery) { list, query ->
+            if (query.isBlank()) list
+            else list.filter {
+                it.userName.contains(query, ignoreCase = true) ||
+                    it.title.contains(query, ignoreCase = true) ||
+                    it.details.contains(query, ignoreCase = true) ||
+                    it.entityType.contains(query, ignoreCase = true) ||
+                    it.actionType.contains(query, ignoreCase = true)
+            }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Selected resident for detail inspection
     val selectedResident = MutableStateFlow<ResidentWithFinancials?>(null)
@@ -295,7 +335,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 matchesText && matchesStatus && matchesDateFrom && matchesDateTo && matchesMinDebt && matchesMaxDebt
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Filtered Debts using Advanced Search filters
     val filteredDebts: StateFlow<List<Debt>> =
@@ -327,7 +369,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 matchesText && matchesStatus && matchesMinAmount && matchesMaxAmount && matchesDateFrom && matchesDateTo && matchesResident
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var hasSeededAfterAuth = false
 
@@ -387,7 +431,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         authManager.dispose()
     }
 
-    // Admin-only Whitelist Management (1 Primary + up to 2 Additional Admins, Max 5 Capturistas)
+    // Admin-only Whitelist Management (1 Primary + up to 3 Additional Admins, Max 5 Capturistas)
     fun addAdminAccount(email: String, displayName: String) {
         viewModelScope.launch {
             isManagingAccounts.value = true
@@ -481,8 +525,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     firestoreRepository.insertResident(newRes, user)
                     showMessage("Departamento registrado: ${if (isMoroso) "Moroso (Acceso Denegado)" else "Sí paga (Acceso Permitido)"}")
                 } else {
-                    val existing = firestoreRepository.getResidentById(id)
-                        ?: allResidents.value.find { it.id == id }
+                    val existing = allResidents.value.find { it.id == id }
+                        ?: firestoreRepository.getResidentById(id)
                         ?: run {
                             showMessage("No se encontró el departamento para actualizar.")
                             return@launch
@@ -567,8 +611,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val user = requireUser() ?: return@launch
             try {
-                val resident = firestoreRepository.getResidentById(residentId)
-                    ?: allResidents.value.find { it.id == residentId }
+                val resident = allResidents.value.find { it.id == residentId }
+                    ?: firestoreRepository.getResidentById(residentId)
                     ?: run {
                         showMessage("No se encontró el residente seleccionado.")
                         return@launch
@@ -673,7 +717,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val user = requireUser() ?: return@launch
             try {
-                firestoreRepository.registerVisitExit(visitId, user)
+                val cachedVisit = allVisits.value.find { it.id == visitId }
+                firestoreRepository.registerVisitExit(visitId, user, cachedVisit)
                 showMessage("Salida de visita registrada en caseta")
             } catch (e: CancellationException) {
                 throw e
