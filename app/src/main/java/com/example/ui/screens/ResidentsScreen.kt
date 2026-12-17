@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
@@ -256,6 +257,32 @@ fun ResidentsScreen(
                     }
 
                     if (isAdmin) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { viewModel.showCleanupPreviousMonthDialog.value = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandTeal,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("residents_cleanup_previous_month_button")
+                        ) {
+                            Icon(
+                                Icons.Default.CleaningServices,
+                                contentDescription = "Eliminar historial del mes anterior y conservar mes actual",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Depurar Mes Anterior (Conservar Actual)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = { viewModel.showMonthlyCloseDialog.value = true },

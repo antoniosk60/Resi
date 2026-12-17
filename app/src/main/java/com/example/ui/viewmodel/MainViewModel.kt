@@ -296,6 +296,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isExportingPdf = MutableStateFlow(false)
     val showMonthlyCloseDialog = MutableStateFlow(false)
     val isProcessingMonthlyClose = MutableStateFlow(false)
+    val showCleanupPreviousMonthDialog = MutableStateFlow(false)
+    val isCleaningPreviousMonth = MutableStateFlow(false)
     val showPublishUpdateDialog = MutableStateFlow(false)
     val isPublishingUpdate = MutableStateFlow(false)
     val dismissedUpdateVersionCode = MutableStateFlow<Int?>(null)
@@ -388,6 +390,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showManageAccountsDialog.value = false
                     showAdminPanelDialog.value = false
                     showMonthlyCloseDialog.value = false
+                    showCleanupPreviousMonthDialog.value = false
                     showPublishUpdateDialog.value = false
                 }
             }
@@ -505,38 +508,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val user = requireUser() ?: return@launch
             try {
-                val resolvedHouseNumber = if (houseNumber.isNotBlank()) houseNumber else "$building - Depto $apartment"
+                val cleanFullName = fullName.trim()
+                val cleanBuilding = building.trim()
+                val cleanApartment = apartment.trim()
+                val cleanCode = accessCode.trim().uppercase()
+                val resolvedHouseNumber = (if (houseNumber.isNotBlank()) houseNumber else "$cleanBuilding - Depto $cleanApartment").trim()
+
+                val unitKey = MonthlyArchiveHelper.normalizeUnitKey(cleanBuilding, cleanApartment, resolvedHouseNumber)
+                val codeKey = MonthlyArchiveHelper.normalizeAccessCode(cleanCode)
+                val currentList = allResidents.value
+
                 if (id == 0L) {
-                    val newRes = Resident(
-                        fullName = fullName.trim(),
-                        houseNumber = resolvedHouseNumber.trim(),
-                        building = building.trim(),
-                        apartment = apartment.trim(),
-                        accessCode = accessCode.trim().uppercase(),
-                        blockOrSection = blockOrSection.trim(),
-                        phone = phone.trim(),
-                        email = email.trim(),
-                        vehiclePlates = vehiclePlates.trim().uppercase(),
-                        notes = notes.trim(),
-                        isMoroso = isMoroso,
-                        registeredDateMillis = System.currentTimeMillis(),
-                        createdBy = "${user.name} (${user.email})"
-                    )
-                    firestoreRepository.insertResident(newRes, user)
-                    showMessage("Departamento registrado: ${if (isMoroso) "Moroso (Acceso Denegado)" else "Sí paga (Acceso Permitido)"}")
+                    val existingByUnit = if (unitKey.isNotBlank()) {
+                        currentList.find { MonthlyArchiveHelper.normalizeUnitKey(it.building, it.apartment, it.houseNumber) == unitKey }
+                    } else null
+
+                    val existingByCode = if (codeKey.isNotBlank()) {
+                        currentList.find { MonthlyArchiveHelper.normalizeAccessCode(it.accessCode) == codeKey }
+                    } else null
+
+                    if (existingByCode != null && (existingByUnit == null || existingByCode.id != existingByUnit.id)) {
+                        showMessage("La clave '$cleanCode' ya está asignada a ${existingByCode.displayUnit} (${existingByCode.fullName}). Usa otra clave para evitar duplicados.")
+                        return@launch
+                    }
+
+                    if (existingByUnit != null) {
+                        val merged = existingByUnit.copy(
+                            fullName = cleanFullName.ifBlank { existingByUnit.fullName },
+                            houseNumber = resolvedHouseNumber,
+                            building = cleanBuilding.ifBlank { existingByUnit.building },
+                            apartment = cleanApartment.ifBlank { existingByUnit.apartment },
+                            accessCode = cleanCode.ifBlank { existingByUnit.accessCode },
+                            blockOrSection = blockOrSection.trim().ifBlank { existingByUnit.blockOrSection },
+                            phone = phone.trim().ifBlank { existingByUnit.phone },
+                            email = email.trim().ifBlank { existingByUnit.email },
+                            vehiclePlates = vehiclePlates.trim().uppercase().ifBlank { existingByUnit.vehiclePlates },
+                            notes = notes.trim().ifBlank { existingByUnit.notes },
+                            isMoroso = isMoroso
+                        )
+                        firestoreRepository.updateResident(merged, user)
+                        showMessage("Departamento ya existente actualizado sin duplicar (${merged.displayUnit}).")
+                    } else {
+                        val newRes = Resident(
+                            fullName = cleanFullName,
+                            houseNumber = resolvedHouseNumber,
+                            building = cleanBuilding,
+                            apartment = cleanApartment,
+                            accessCode = cleanCode,
+                            blockOrSection = blockOrSection.trim(),
+                            phone = phone.trim(),
+                            email = email.trim(),
+                            vehiclePlates = vehiclePlates.trim().uppercase(),
+                            notes = notes.trim(),
+                            isMoroso = isMoroso,
+                            registeredDateMillis = System.currentTimeMillis(),
+                            createdBy = "${user.name} (${user.email})"
+                        )
+                        firestoreRepository.insertResident(newRes, user)
+                        showMessage("Departamento registrado: ${if (isMoroso) "Moroso (Acceso Denegado)" else "Sí paga (Acceso Permitido)"}")
+                    }
                 } else {
-                    val existing = allResidents.value.find { it.id == id }
+                    val unitConflict = if (unitKey.isNotBlank()) {
+                        currentList.find { it.id != id && MonthlyArchiveHelper.normalizeUnitKey(it.building, it.apartment, it.houseNumber) == unitKey }
+                    } else null
+                    if (unitConflict != null) {
+                        showMessage("Ya existe otro residente en ${unitConflict.displayUnit}. No se permiten departamentos duplicados.")
+                        return@launch
+                    }
+
+                    val codeConflict = if (codeKey.isNotBlank()) {
+                        currentList.find { it.id != id && MonthlyArchiveHelper.normalizeAccessCode(it.accessCode) == codeKey }
+                    } else null
+                    if (codeConflict != null) {
+                        showMessage("La clave '$cleanCode' ya está asignada a ${codeConflict.displayUnit}. No se permiten claves duplicadas.")
+                        return@launch
+                    }
+
+                    val existing = currentList.find { it.id == id }
                         ?: firestoreRepository.getResidentById(id)
                         ?: run {
                             showMessage("No se encontró el departamento para actualizar.")
                             return@launch
                         }
                     val updated = existing.copy(
-                        fullName = fullName.trim(),
-                        houseNumber = resolvedHouseNumber.trim(),
-                        building = building.trim(),
-                        apartment = apartment.trim(),
-                        accessCode = accessCode.trim().uppercase(),
+                        fullName = cleanFullName,
+                        houseNumber = resolvedHouseNumber,
+                        building = cleanBuilding,
+                        apartment = cleanApartment,
+                        accessCode = cleanCode,
                         blockOrSection = blockOrSection.trim(),
                         phone = phone.trim(),
                         email = email.trim(),
@@ -780,7 +839,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showExcelImportDialog.value = false
                 excelImportResult.value = null
                 showMessage(
-                    "Se procesaron ${summary.totalProcessed} registros (${summary.newInserted} nuevos departamentos, ${summary.updatedExisting} claves actualizadas) en Gavilán 181."
+                    "Se procesaron ${summary.totalProcessed} registros (${summary.newInserted} nuevos, ${summary.updatedExisting} actualizados sin duplicar${if (summary.duplicatesSkipped > 0) ", ${summary.duplicatesSkipped} claves/filas duplicadas evitadas" else ""}) en Gavilán 181."
                 )
             } catch (e: Exception) {
                 showMessage("Error al sincronizar con Firestore: ${e.message}")
@@ -1097,6 +1156,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage("Error en cierre mensual: ${e.message}")
             } finally {
                 isProcessingMonthlyClose.value = false
+            }
+        }
+    }
+
+    // =========================================================================
+    // ADMIN-ONLY AUTOMATIC PREVIOUS MONTH CLEANUP (Preserve Current Month)
+    // =========================================================================
+
+    fun executePreviousMonthCleanup(
+        context: Context,
+        exportPdfFirst: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val user = requireUser() ?: return@launch
+            if (!user.isAdmin) {
+                showMessage("Solo el Administrador puede eliminar el historial del mes anterior.")
+                return@launch
+            }
+            isCleaningPreviousMonth.value = true
+            try {
+                val plan = withContext(Dispatchers.Default) {
+                    MonthlyArchiveHelper.planPreviousMonthCleanup(
+                        allResidents = allResidentsWithFinancials.value,
+                        allVisits = allVisits.value,
+                        allTardiness = allTardiness.value,
+                        allAuditLogs = allAuditLogs.value
+                    )
+                }
+
+                if (plan.totalDeletableCount == 0 && plan.mergedResidentUpdates.isEmpty()) {
+                    showCleanupPreviousMonthDialog.value = false
+                    showMessage("No hay historial anterior ni duplicados por limpiar. Se conservan ${plan.residentsToKeep.size} residentes de ${plan.currentMonthLabel}.")
+                    return@launch
+                }
+
+                val pdfFile = if (exportPdfFirst) {
+                    withContext(Dispatchers.IO) {
+                        val generated = ReportExporter.exportMonthlyArchivePdf(
+                            context = context,
+                            periodLabel = "Historial anterior (${plan.previousMonthLabel})",
+                            residents = plan.allResidentsToDelete,
+                            visits = plan.previousVisitsToDelete,
+                            tardinessList = plan.previousTardinessToDelete,
+                            auditLogs = plan.auditLogsInPreviousScope,
+                            generatedBy = "${user.name} (${user.email})"
+                        )
+                        require(generated.exists() && generated.length() > 0L) {
+                            "No se pudo verificar el archivo PDF generado."
+                        }
+                        generated
+                    }
+                } else null
+
+                val previousResidentIds = plan.previousResidentsToDelete.map { it.resident.id }.toSet()
+                val duplicateResidentIds = plan.duplicateResidentsToDelete.map { it.resident.id }.toSet()
+                val visitIds = plan.previousVisitsToDelete.map { it.id }.toSet()
+                val tardinessIds = plan.previousTardinessToDelete.map { it.id }.toSet()
+
+                val summary = withContext(Dispatchers.IO) {
+                    firestoreRepository.cleanupPreviousMonthAndDuplicates(
+                        previousResidentIdsToDelete = previousResidentIds,
+                        duplicateResidentIdsToDelete = duplicateResidentIds,
+                        visitIdsToDelete = visitIds,
+                        tardinessIdsToDelete = tardinessIds,
+                        residentsToUpdate = plan.mergedResidentUpdates,
+                        keptResidentsCount = plan.residentsToKeep.size,
+                        previousPeriodLabel = plan.previousMonthLabel,
+                        currentPeriodLabel = plan.currentMonthLabel,
+                        currentUser = user
+                    )
+                }
+
+                val currentSelectedId = selectedResident.value?.resident?.id
+                if (currentSelectedId != null && (currentSelectedId in previousResidentIds || currentSelectedId in duplicateResidentIds)) {
+                    selectedResident.value = null
+                }
+                showCleanupPreviousMonthDialog.value = false
+
+                if (pdfFile != null) {
+                    ReportExporter.shareExportedFile(
+                        context = context,
+                        file = pdfFile,
+                        mimeType = "application/pdf",
+                        title = "Respaldo Historial Anterior (${plan.previousMonthLabel})"
+                    )
+                }
+
+                showMessage(
+                    "Depuración automática lista: ${summary.deletedPreviousResidents} residentes anteriores, ${summary.consolidatedDuplicates} duplicados, ${summary.deletedVisits} accesos y ${summary.deletedTardiness} retardos eliminados. Conservados ${summary.keptCurrentResidents} de ${plan.currentMonthLabel}."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Error al depurar mes anterior: ${e.localizedMessage ?: "revisa tu conexión"}")
+            } finally {
+                isCleaningPreviousMonth.value = false
             }
         }
     }

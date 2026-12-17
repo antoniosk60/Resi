@@ -76,6 +76,7 @@ import com.example.ui.components.AppUpdateAvailableBanner
 import com.example.ui.components.AuthorizedAccountsDialog
 import com.example.ui.components.ExcelImportDialog
 import com.example.ui.components.MonthlyCloseDialog
+import com.example.ui.components.PreviousMonthCleanupDialog
 import com.example.ui.components.PublishAppUpdateDialog
 import com.example.ui.components.ResidentDetailDialog
 import com.example.ui.screens.AuditLogScreen
@@ -114,6 +115,7 @@ fun MainAppScaffold(
     val showManageAccounts by viewModel.showManageAccountsDialog.collectAsState()
     val showAdminPanel by viewModel.showAdminPanelDialog.collectAsState()
     val showMonthlyClose by viewModel.showMonthlyCloseDialog.collectAsState()
+    val showCleanupPreviousMonth by viewModel.showCleanupPreviousMonthDialog.collectAsState()
     val showPublishUpdate by viewModel.showPublishUpdateDialog.collectAsState()
     val appUpdateConfig by viewModel.appUpdateConfig.collectAsState()
     val dismissedUpdateVersionCode by viewModel.dismissedUpdateVersionCode.collectAsState()
@@ -602,6 +604,29 @@ fun MainAppScaffold(
                     )
                 },
                 onDismiss = { viewModel.showMonthlyCloseDialog.value = false }
+            )
+        }
+
+        if (showCleanupPreviousMonth && currentUser?.isAdmin == true) {
+            val residents by viewModel.allResidentsWithFinancials.collectAsState()
+            val allVisits by viewModel.allVisits.collectAsState()
+            val allTardiness by viewModel.allTardiness.collectAsState()
+            val allAuditLogs by viewModel.allAuditLogs.collectAsState()
+            val isCleaningPreviousMonth by viewModel.isCleaningPreviousMonth.collectAsState()
+
+            PreviousMonthCleanupDialog(
+                allResidents = residents,
+                allVisits = allVisits,
+                allTardiness = allTardiness,
+                allAuditLogs = allAuditLogs,
+                isProcessing = isCleaningPreviousMonth,
+                onExecuteCleanupOnly = {
+                    viewModel.executePreviousMonthCleanup(context = context, exportPdfFirst = false)
+                },
+                onExecuteCleanupWithPdf = {
+                    viewModel.executePreviousMonthCleanup(context = context, exportPdfFirst = true)
+                },
+                onDismiss = { viewModel.showCleanupPreviousMonthDialog.value = false }
             )
         }
 

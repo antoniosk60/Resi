@@ -9,6 +9,7 @@ const fs = require("node:fs");
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ADMIN_EMAIL = "angelfernandoantonioflores4@gmail.com";
+const CO_ADMIN_EMAIL = "ortegarturoo@gmail.com";
 const CAP1_EMAIL = "capturista1@gmail.com";
 const CAP2_EMAIL = "capturista2@gmail.com";
 const CAP3_EMAIL = "capturista3@gmail.com";
@@ -416,5 +417,60 @@ test("Only Admin can publish HTTPS app_config/android_update; Capturista can rea
   );
   await assertFails(adminDb.collection("app_config").doc("android_update").delete());
 });
+
+test("Preauthorized Co-Admin (ortegarturoo@gmail.com) can self-init and has full Admin permissions without using additional slots", async () => {
+  const coAdminDb = authedDb("coadmin_uid", CO_ADMIN_EMAIL, true);
+
+  // Self-init built-in admin doc (slotId "0")
+  await assertSucceeds(
+    coAdminDb.collection("authorized_users").doc(CO_ADMIN_EMAIL).set({
+      email: CO_ADMIN_EMAIL,
+      displayName: "Arturo Ortega",
+      role: "ADMINISTRADOR",
+      slotId: "0",
+      uid: "coadmin_uid",
+      photoUrl: "",
+      addedBy: ADMIN_EMAIL,
+      addedAtMillis: 1700000000000,
+      lastActiveMillis: 1700000000000,
+    })
+  );
+
+  // Full Admin permissions: manage residents, delete residents, read authorized_users, add capturista
+  await assertSucceeds(coAdminDb.collection("authorized_users").get());
+  await assertSucceeds(coAdminDb.collection("residents").doc("res_301").set(sampleResident(301)));
+  await assertSucceeds(coAdminDb.collection("residents").doc("res_301").delete());
+
+  const capBatch = coAdminDb.batch();
+  capBatch.set(coAdminDb.collection("capturista_slots").doc("1"), {
+    email: CAP1_EMAIL,
+    slotId: "1",
+    assignedAtMillis: 1700000000000,
+  });
+  capBatch.set(coAdminDb.collection("authorized_users").doc(CAP1_EMAIL), {
+    email: CAP1_EMAIL,
+    displayName: "Capturista 1",
+    role: "CAPTURISTA",
+    slotId: "1",
+    uid: "",
+    photoUrl: "",
+    addedBy: CO_ADMIN_EMAIL,
+    addedAtMillis: 1700000000000,
+    lastActiveMillis: 0,
+  });
+  await assertSucceeds(capBatch.commit());
+
+  // Built-in co-admin cannot be assigned to an additional slot or deleted by another admin
+  const adminDb = authedDb("admin_uid", ADMIN_EMAIL, true);
+  await assertFails(
+    adminDb.collection("admin_slots").doc("admin_1").set({
+      email: CO_ADMIN_EMAIL,
+      slotId: "admin_1",
+      assignedAtMillis: 1700000000000,
+    })
+  );
+  await assertFails(adminDb.collection("authorized_users").doc(CO_ADMIN_EMAIL).delete());
+});
+
 
 

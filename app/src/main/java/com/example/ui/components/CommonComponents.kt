@@ -243,14 +243,14 @@ fun AuthorizedAccountsDialog(
     val additionalAdmins = remember(accounts) {
         accounts.filter {
             it.role == UserRole.ADMINISTRADOR &&
-                !it.email.equals(AccessPolicy.ADMIN_EMAIL, ignoreCase = true)
+                !AccessPolicy.isBuiltInAdmin(it.email)
         }
     }
     val capturistas = remember(accounts) {
         accounts.filter { it.role == UserRole.CAPTURISTA }
     }
 
-    val totalAdmins = 1 + additionalAdmins.size
+    val totalAdmins = AccessPolicy.BOOTSTRAP_ADMIN_EMAILS.size + additionalAdmins.size
     val canAddMoreAdmins = additionalAdmins.size < AccessPolicy.MAX_ADDITIONAL_ADMINS
     val canAddMoreCapturistas = capturistas.size < AccessPolicy.MAX_CAPTURISTAS
     val canAddSelectedRole = if (selectedRole == UserRole.ADMINISTRADOR) canAddMoreAdmins else canAddMoreCapturistas
@@ -277,7 +277,7 @@ fun AuthorizedAccountsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Acceso exclusivo con Google: hasta ${AccessPolicy.MAX_TOTAL_ADMINS} Administradores (1 principal + ${AccessPolicy.MAX_ADDITIONAL_ADMINS} adicionales) y hasta ${AccessPolicy.MAX_CAPTURISTAS} Capturistas.",
+                    text = "Acceso exclusivo con Google: hasta ${AccessPolicy.MAX_TOTAL_ADMINS} Administradores (${AccessPolicy.BOOTSTRAP_ADMIN_EMAILS.size} principales + ${AccessPolicy.MAX_ADDITIONAL_ADMINS} adicionales) y hasta ${AccessPolicy.MAX_CAPTURISTAS} Capturistas.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -307,37 +307,57 @@ fun AuthorizedAccountsDialog(
                     }
                 }
 
-                // Primary fixed Administrador
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = BrandNavy.copy(alpha = 0.08f)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // Built-in fixed Administradores
+                AccessPolicy.BOOTSTRAP_ADMIN_EMAILS.forEachIndexed { index, builtInEmail ->
+                    val isSelf = builtInEmail.equals(currentUserEmail, ignoreCase = true)
+                    val roleTitle = if (index == 0) "Administrador Principal" else "Administrador Preautorizado"
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = BrandNavy.copy(alpha = 0.08f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("built_in_admin_$index")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AdminPanelSettings,
-                            contentDescription = "Administrador Principal",
-                            tint = BrandNavy,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Administrador Principal",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = BrandNavy
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = roleTitle,
+                                tint = BrandNavy,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                text = AccessPolicy.ADMIN_EMAIL,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = roleTitle,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = BrandNavy
+                                )
+                                Text(
+                                    text = builtInEmail,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isSelf) {
+                                Surface(
+                                    color = BrandTeal.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Tu sesión",
+                                        color = BrandTeal,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

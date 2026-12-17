@@ -67,7 +67,7 @@ class FirestoreAccessControlRuleTest : FirestoreEmulatorTestBase() {
             val batch = firestore.batch()
             slots.documents.forEach { batch.delete(it.reference) }
             users.documents.forEach {
-                if (it.id != AccessPolicy.ADMIN_EMAIL) {
+                if (!AccessPolicy.isBuiltInAdmin(it.id)) {
                     batch.delete(it.reference)
                 }
             }

@@ -347,11 +347,11 @@ class FirebaseAuthManager(
         try {
             val docRef = firestore.collection("authorized_users").document(email)
 
-            if (email == AccessPolicy.ADMIN_EMAIL) {
+            if (AccessPolicy.isBuiltInAdmin(email)) {
                 val snapshot = try {
                     getDocumentResilient(docRef)
                 } catch (e: Exception) {
-                    // For the bootstrapped single Admin, allow offline resilience if transient network failure occurs
+                    // For bootstrapped Admins, allow offline resilience if transient network failure occurs
                     if (e.isTransientNetworkFirestoreError() || e is kotlinx.coroutines.TimeoutCancellationException) {
                         Log.w(tag, "Admin doc lookup offline/timeout; authorizing Admin locally and queuing bootstrap sync")
                         val offlineAdmin = AppUser(
@@ -499,8 +499,8 @@ class FirebaseAuthManager(
         if (!EMAIL_REGEX.matches(email) || email.length > 160) {
             return Result.failure(IllegalArgumentException("Ingresa un correo de Google válido."))
         }
-        if (email == AccessPolicy.ADMIN_EMAIL) {
-            return Result.failure(IllegalArgumentException("Este correo ya corresponde al Administrador principal."))
+        if (AccessPolicy.isBuiltInAdmin(email)) {
+            return Result.failure(IllegalArgumentException("Este correo ya está preautorizado como Administrador."))
         }
 
         val displayName = rawDisplayName.trim().ifBlank {
@@ -597,8 +597,8 @@ class FirebaseAuthManager(
             return Result.failure(IllegalStateException("Solo un Administrador puede revocar accesos."))
         }
         val normalizedEmail = account.email.trim().lowercase()
-        if (normalizedEmail == AccessPolicy.ADMIN_EMAIL || account.slotId == "0") {
-            return Result.failure(IllegalArgumentException("La cuenta del Administrador principal no puede eliminarse."))
+        if (AccessPolicy.isBuiltInAdmin(normalizedEmail) || account.slotId == "0") {
+            return Result.failure(IllegalArgumentException("La cuenta de un Administrador principal preautorizado no puede eliminarse desde aquí."))
         }
         if (normalizedEmail == current.email.trim().lowercase()) {
             return Result.failure(IllegalArgumentException("No puedes revocar tu propia cuenta mientras tienes la sesión activa."))

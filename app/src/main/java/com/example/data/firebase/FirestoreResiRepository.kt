@@ -14,6 +14,7 @@ import com.example.data.model.Tardiness
 import com.example.data.model.Visit
 import com.example.data.model.VisitAccessStatus
 import com.example.util.ExcelResidentRow
+import com.example.util.MonthlyArchiveHelper
 import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
@@ -45,6 +46,7 @@ data class BulkImportSummary(
     val totalProcessed: Int,
     val newInserted: Int,
     val updatedExisting: Int,
+    val duplicatesSkipped: Int = 0,
     val errors: List<String> = emptyList()
 )
 
@@ -56,6 +58,18 @@ data class MonthlyPurgeSummary(
 ) {
     val totalDeleted: Int
         get() = deletedResidents + deletedVisits + deletedTardiness
+}
+
+data class PreviousMonthCleanupSummary(
+    val deletedPreviousResidents: Int,
+    val consolidatedDuplicates: Int,
+    val keptCurrentResidents: Int,
+    val deletedVisits: Int,
+    val deletedTardiness: Int,
+    val deletedLegacyDebts: Int
+) {
+    val totalDeleted: Int
+        get() = deletedPreviousResidents + consolidatedDuplicates + deletedVisits + deletedTardiness
 }
 
 data class SyncHealthState(
@@ -409,8 +423,22 @@ class FirestoreResiRepository(
         val snapshot = residentsCollection.get().await()
         val existingResidents = snapshot.documents.mapNotNull { it.toResident() }
 
+        val residentById = HashMap<Long, Resident>(existingResidents.size + rows.size)
+        val residentIdByUnitKey = HashMap<String, Long>(existingResidents.size + rows.size)
+        val residentIdByAccessCode = HashMap<String, Long>(existingResidents.size + rows.size)
+
+        for (ex in existingResidents) {
+            residentById[ex.id] = ex
+            val unitKey = MonthlyArchiveHelper.normalizeUnitKey(ex.building, ex.apartment, ex.houseNumber)
+            if (unitKey.isNotBlank()) residentIdByUnitKey.putIfAbsent(unitKey, ex.id)
+            val codeKey = MonthlyArchiveHelper.normalizeAccessCode(ex.accessCode)
+            if (codeKey.isNotBlank()) residentIdByAccessCode.putIfAbsent(codeKey, ex.id)
+        }
+
         var insertedCount = 0
         var updatedCount = 0
+        var duplicatesSkipped = 0
+        val touchedInBatch = HashSet<Long>()
         val errors = ArrayList<String>()
 
         var batch = firestore.batch()
@@ -419,28 +447,60 @@ class FirestoreResiRepository(
 
         for (row in rows) {
             try {
-                // Find match by Building and Apartment OR HouseNumber
-                val match = existingResidents.find { ex ->
-                    val sameBldgAndApt = ex.building.isNotBlank() && row.building.isNotBlank() &&
-                            ex.building.equals(row.building, ignoreCase = true) &&
-                            ex.apartment.equals(row.apartment, ignoreCase = true)
-                    val sameAptOnly = ex.apartment.isNotBlank() && row.apartment.isNotBlank() &&
-                            ex.apartment.equals(row.apartment, ignoreCase = true) &&
-                            (ex.building.isBlank() || row.building.isBlank() || ex.building.equals(row.building, ignoreCase = true))
-                    val sameHouse = ex.houseNumber.isNotBlank() && row.apartment.isNotBlank() &&
-                            (ex.houseNumber.equals(row.apartment, ignoreCase = true) ||
-                             ex.houseNumber.equals("${row.building} Depto ${row.apartment}", ignoreCase = true) ||
-                             ex.houseNumber.equals("${row.building} - Depto ${row.apartment}", ignoreCase = true))
+                val rowUnitKey = MonthlyArchiveHelper.normalizeUnitKey(row.building, row.apartment)
+                val rowCodeKey = MonthlyArchiveHelper.normalizeAccessCode(row.accessCode)
+                val cleanRowApt = MonthlyArchiveHelper.normalizePlainText(row.apartment).replace(" ", "")
 
-                    sameBldgAndApt || sameAptOnly || sameHouse
+                // 1. Find existing match by normalized unit OR houseNumber
+                var matchId: Long? = if (rowUnitKey.isNotBlank()) residentIdByUnitKey[rowUnitKey] else null
+                if (matchId == null) {
+                    val fallbackMatch = residentById.values.find { ex ->
+                        val sameBldgAndApt = ex.building.isNotBlank() && row.building.isNotBlank() &&
+                            MonthlyArchiveHelper.normalizePlainText(ex.building) == MonthlyArchiveHelper.normalizePlainText(row.building) &&
+                            MonthlyArchiveHelper.normalizePlainText(ex.apartment) == MonthlyArchiveHelper.normalizePlainText(row.apartment)
+                        val sameAptOnly = ex.apartment.isNotBlank() && row.apartment.isNotBlank() &&
+                            MonthlyArchiveHelper.normalizePlainText(ex.apartment) == MonthlyArchiveHelper.normalizePlainText(row.apartment) &&
+                            (ex.building.isBlank() || row.building.isBlank())
+                        val sameHouse = ex.houseNumber.isNotBlank() && row.apartment.isNotBlank() &&
+                            (ex.houseNumber.equals(row.apartment, ignoreCase = true) ||
+                                ex.houseNumber.equals("${row.building} Depto ${row.apartment}", ignoreCase = true) ||
+                                ex.houseNumber.equals("${row.building} - Depto ${row.apartment}", ignoreCase = true))
+                        sameBldgAndApt || sameAptOnly || sameHouse
+                    }
+                    matchId = fallbackMatch?.id
                 }
 
-                if (match != null) {
-                    // Update existing resident's key and details without losing historical data
+                // 2. Check accessCode collision across periods/departments
+                val codeOwnerId = if (rowCodeKey.isNotBlank()) residentIdByAccessCode[rowCodeKey] else null
+                if (matchId == null && codeOwnerId != null) {
+                    val codeOwner = residentById[codeOwnerId]
+                    val ownerApt = codeOwner?.let { MonthlyArchiveHelper.normalizePlainText(it.apartment).replace(" ", "") } ?: ""
+                    if (cleanRowApt.isNotBlank() && ownerApt.isNotBlank() && cleanRowApt != ownerApt) {
+                        // Prevent assigning an active key from another department
+                        duplicatesSkipped++
+                        errors.add("Fila ${row.rowIndex}: clave '${row.accessCode}' duplicada (ya asignada a ${codeOwner?.displayUnit}).")
+                        continue
+                    } else {
+                        matchId = codeOwnerId
+                    }
+                }
+
+                if (matchId != null) {
+                    val match = residentById[matchId] ?: continue
+                    // Prevent stealing an accessCode currently held by a different resident
+                    val incomingCode = row.accessCode.trim().uppercase()
+                    val allowCodeUpdate = incomingCode.isNotBlank() && (codeOwnerId == null || codeOwnerId == match.id)
+                    if (incomingCode.isNotBlank() && !allowCodeUpdate) {
+                        duplicatesSkipped++
+                        val holder = residentById[codeOwnerId]
+                        errors.add("Fila ${row.rowIndex}: clave '$incomingCode' ya pertenece a ${holder?.displayUnit}; se conservó la clave actual del depto.")
+                    }
+
+                    val oldCodeKey = MonthlyArchiveHelper.normalizeAccessCode(match.accessCode)
                     val updated = match.copy(
                         building = if (row.building.isNotBlank()) row.building else match.building,
                         apartment = if (row.apartment.isNotBlank()) row.apartment else match.apartment,
-                        accessCode = if (row.accessCode.isNotBlank()) row.accessCode else match.accessCode,
+                        accessCode = if (allowCodeUpdate) incomingCode else match.accessCode,
                         fullName = if (row.fullName.isNotBlank() && !row.fullName.startsWith("Residente Depto") && !row.fullName.startsWith("Residente Fila")) row.fullName else match.fullName,
                         phone = if (row.phone.isNotBlank()) row.phone else match.phone,
                         email = if (row.email.isNotBlank()) row.email else match.email,
@@ -449,11 +509,24 @@ class FirestoreResiRepository(
                         lastModifiedBy = "${currentUser.name} (${currentUser.role.displayName})",
                         lastModifiedDateMillis = now
                     ).sanitizedForRules()
+
+                    residentById[match.id] = updated
+                    if (oldCodeKey.isNotBlank() && oldCodeKey != MonthlyArchiveHelper.normalizeAccessCode(updated.accessCode)) {
+                        residentIdByAccessCode.remove(oldCodeKey)
+                    }
+                    val newCodeKey = MonthlyArchiveHelper.normalizeAccessCode(updated.accessCode)
+                    if (newCodeKey.isNotBlank()) residentIdByAccessCode[newCodeKey] = updated.id
+                    val updatedUnitKey = MonthlyArchiveHelper.normalizeUnitKey(updated.building, updated.apartment, updated.houseNumber)
+                    if (updatedUnitKey.isNotBlank()) residentIdByUnitKey[updatedUnitKey] = updated.id
+
                     val docRef = residentsCollection.document("res_${match.id}")
                     batch.set(docRef, updated.toMap(), SetOptions.merge())
-                    updatedCount++
+                    if (touchedInBatch.add(match.id)) {
+                        updatedCount++
+                    } else {
+                        duplicatesSkipped++
+                    }
                 } else {
-                    // Create new resident with strictly monotonic unique ID
                     val newId = generateUniqueId()
                     val newResident = Resident(
                         id = newId,
@@ -472,6 +545,13 @@ class FirestoreResiRepository(
                         lastModifiedBy = "${currentUser.name} (${currentUser.role.displayName})",
                         lastModifiedDateMillis = now
                     ).sanitizedForRules()
+
+                    residentById[newId] = newResident
+                    if (rowUnitKey.isNotBlank()) residentIdByUnitKey[rowUnitKey] = newId
+                    val savedCodeKey = MonthlyArchiveHelper.normalizeAccessCode(newResident.accessCode)
+                    if (savedCodeKey.isNotBlank()) residentIdByAccessCode[savedCodeKey] = newId
+                    touchedInBatch.add(newId)
+
                     val docRef = residentsCollection.document("res_$newId")
                     batch.set(docRef, newResident.toMap(), SetOptions.merge())
                     insertedCount++
@@ -501,7 +581,7 @@ class FirestoreResiRepository(
                 entityType = "Residente",
                 entityId = 0L,
                 title = "Importación masiva Excel de Claves",
-                details = "Se procesaron ${rows.size} registros ($insertedCount nuevos, $updatedCount actualizados con clave) en Gavilán 181"
+                details = "Se procesaron ${rows.size} registros ($insertedCount nuevos, $updatedCount actualizados sin duplicar, $duplicatesSkipped duplicados evitados) en Gavilán 181"
             )
         )
 
@@ -509,6 +589,7 @@ class FirestoreResiRepository(
             totalProcessed = rows.size,
             newInserted = insertedCount,
             updatedExisting = updatedCount,
+            duplicatesSkipped = duplicatesSkipped,
             errors = errors
         )
     }
@@ -843,6 +924,118 @@ class FirestoreResiRepository(
 
         return MonthlyPurgeSummary(
             deletedResidents = deletedResidents,
+            deletedVisits = deletedVisits,
+            deletedTardiness = deletedTardiness,
+            deletedLegacyDebts = deletedLegacyDebts
+        )
+    }
+
+    /**
+     * Automatic previous-month cleanup: deletes prior-period operational history and
+     * inactive prior-period residents, consolidates duplicate residents/access codes across periods,
+     * and preserves all unique residents registered or renewed during the current month.
+     */
+    suspend fun cleanupPreviousMonthAndDuplicates(
+        previousResidentIdsToDelete: Set<Long>,
+        duplicateResidentIdsToDelete: Set<Long>,
+        visitIdsToDelete: Set<Long>,
+        tardinessIdsToDelete: Set<Long>,
+        residentsToUpdate: List<Resident>,
+        keptResidentsCount: Int,
+        previousPeriodLabel: String,
+        currentPeriodLabel: String,
+        currentUser: AppUser
+    ): PreviousMonthCleanupSummary {
+        require(currentUser.isAdmin) { "Solo el Administrador puede depurar el historial del mes anterior." }
+
+        val allResidentIdsToDelete = previousResidentIdsToDelete + duplicateResidentIdsToDelete
+        val refsToDelete = ArrayList<DocumentReference>()
+        var deletedPreviousResidents = 0
+        var consolidatedDuplicates = 0
+        var deletedVisits = 0
+        var deletedTardiness = 0
+        var deletedLegacyDebts = 0
+
+        if (allResidentIdsToDelete.isNotEmpty()) {
+            val resSnap = residentsCollection.get().await()
+            resSnap.documents.forEach { doc ->
+                val idVal = doc.getLong("id")
+                if (idVal != null && idVal in allResidentIdsToDelete) {
+                    refsToDelete.add(doc.reference)
+                    if (idVal in duplicateResidentIdsToDelete) consolidatedDuplicates++ else deletedPreviousResidents++
+                }
+            }
+
+            val debtSnap = debtsCollection.get().await()
+            debtSnap.documents.forEach { doc ->
+                val resId = doc.getLong("residentId")
+                if (resId != null && resId in allResidentIdsToDelete) {
+                    refsToDelete.add(doc.reference)
+                    deletedLegacyDebts++
+                }
+            }
+        }
+
+        if (visitIdsToDelete.isNotEmpty()) {
+            val visitSnap = visitsCollection.get().await()
+            visitSnap.documents.forEach { doc ->
+                val idVal = doc.getLong("id")
+                if (idVal != null && idVal in visitIdsToDelete) {
+                    refsToDelete.add(doc.reference)
+                    deletedVisits++
+                }
+            }
+        }
+
+        if (tardinessIdsToDelete.isNotEmpty()) {
+            val tardSnap = tardinessCollection.get().await()
+            tardSnap.documents.forEach { doc ->
+                val idVal = doc.getLong("id")
+                if (idVal != null && idVal in tardinessIdsToDelete) {
+                    refsToDelete.add(doc.reference)
+                    deletedTardiness++
+                }
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val updatedWinnerPairs = residentsToUpdate.map { winner ->
+            val sanitized = winner.copy(
+                lastModifiedBy = "${currentUser.name} (${currentUser.role.displayName})",
+                lastModifiedDateMillis = now
+            ).sanitizedForRules()
+            residentsCollection.document("res_${sanitized.id}") to sanitized.toMap()
+        }
+
+        // Commit deletions + merged winner updates in Firestore WriteBatch chunks
+        refsToDelete.chunked(450).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
+        }
+
+        updatedWinnerPairs.chunked(450).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { (ref, map) -> batch.set(ref, map, SetOptions.merge()) }
+            batch.commit().await()
+        }
+
+        insertAuditLog(
+            AuditLog(
+                userName = currentUser.name,
+                userRole = currentUser.role.displayName,
+                actionType = "DEPURACION_MES",
+                entityType = "Residente",
+                entityId = 0L,
+                title = "Depuración automática de $previousPeriodLabel (Conservado $currentPeriodLabel)",
+                details = "Eliminados: $deletedPreviousResidents residentes anteriores, $consolidatedDuplicates duplicados consolidados, $deletedVisits accesos y $deletedTardiness retardos. Conservados $keptResidentsCount residentes de $currentPeriodLabel."
+            )
+        )
+
+        return PreviousMonthCleanupSummary(
+            deletedPreviousResidents = deletedPreviousResidents,
+            consolidatedDuplicates = consolidatedDuplicates,
+            keptCurrentResidents = keptResidentsCount,
             deletedVisits = deletedVisits,
             deletedTardiness = deletedTardiness,
             deletedLegacyDebts = deletedLegacyDebts

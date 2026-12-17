@@ -11,10 +11,18 @@ import org.junit.Test
 class AccessPolicyTest {
 
     @Test
-    fun `access policy enforces 4 admins (1 primary plus 3 additional) and max 5 capturistas`() {
+    fun `access policy enforces 2 built-in plus 3 additional admins and max 5 capturistas`() {
         assertEquals("angelfernandoantonioflores4@gmail.com", AccessPolicy.ADMIN_EMAIL)
+        assertEquals("ortegarturoo@gmail.com", AccessPolicy.CO_ADMIN_EMAIL)
+        assertEquals(
+            listOf("angelfernandoantonioflores4@gmail.com", "ortegarturoo@gmail.com"),
+            AccessPolicy.BOOTSTRAP_ADMIN_EMAILS
+        )
+        assertTrue(AccessPolicy.isBuiltInAdmin("Ortegarturoo@gmail.com"))
+        assertTrue(AccessPolicy.isBuiltInAdmin("angelfernandoantonioflores4@gmail.com"))
+        assertFalse(AccessPolicy.isBuiltInAdmin("intruso@gmail.com"))
         assertEquals(3, AccessPolicy.MAX_ADDITIONAL_ADMINS)
-        assertEquals(4, AccessPolicy.MAX_TOTAL_ADMINS)
+        assertEquals(5, AccessPolicy.MAX_TOTAL_ADMINS)
         assertEquals(listOf("admin_1", "admin_2", "admin_3"), AccessPolicy.ADDITIONAL_ADMIN_SLOTS)
         assertEquals(5, AccessPolicy.MAX_CAPTURISTAS)
         assertEquals(listOf("1", "2", "3", "4", "5"), AccessPolicy.CAPTURISTA_SLOTS)

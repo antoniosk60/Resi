@@ -15,6 +15,10 @@ service cloud.firestore {
       return 'angelfernandoantonioflores4@gmail.com';
     }
 
+    function builtInAdminEmails() {
+      return ['angelfernandoantonioflores4@gmail.com', 'ortegarturoo@gmail.com'];
+    }
+
     function isSignedIn() {
       return request.auth != null
         && request.auth.token.email is string
@@ -30,12 +34,12 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isEmailVerified() && authEmail() == adminEmail();
+      return isEmailVerified() && authEmail() in builtInAdminEmails();
     }
 
     function isAdditionalAdmin() {
       return isEmailVerified()
-        && authEmail() != adminEmail()
+        && !(authEmail() in builtInAdminEmails())
         && exists(/databases/$(database)/documents/authorized_users/$(authEmail()))
         && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.role == 'ADMINISTRADOR'
         && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.slotId in ['admin_1', 'admin_2', 'admin_3'];
@@ -43,7 +47,7 @@ service cloud.firestore {
 
     function isAuthorizedCapturista() {
       return isEmailVerified()
-        && authEmail() != adminEmail()
+        && !(authEmail() in builtInAdminEmails())
         && exists(/databases/$(database)/documents/authorized_users/$(authEmail()))
         && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.role == 'CAPTURISTA'
         && get(/databases/$(database)/documents/authorized_users/$(authEmail())).data.slotId in ['1', '2', '3', '4', '5'];
@@ -160,7 +164,7 @@ service cloud.firestore {
         && request.resource.data.email.size() > 3
         && request.resource.data.email.size() <= 160
         && request.resource.data.email == request.resource.data.email.lower()
-        && request.resource.data.email != adminEmail()
+        && !(request.resource.data.email in builtInAdminEmails())
         && request.resource.data.slotId == slotId
         && request.resource.data.assignedAtMillis is int;
       allow update: if false;
@@ -177,7 +181,7 @@ service cloud.firestore {
         && request.resource.data.email.size() > 3
         && request.resource.data.email.size() <= 160
         && request.resource.data.email == request.resource.data.email.lower()
-        && request.resource.data.email != adminEmail()
+        && !(request.resource.data.email in builtInAdminEmails())
         && request.resource.data.slotId == slotId
         && request.resource.data.assignedAtMillis is int;
       allow update: if false;
@@ -196,19 +200,20 @@ service cloud.firestore {
         && (
           (
             isBootstrappedAdmin()
-            && emailKey == adminEmail()
+            && emailKey == authEmail()
+            && emailKey in builtInAdminEmails()
             && request.resource.data.role == 'ADMINISTRADOR'
             && request.resource.data.slotId == '0'
           ) || (
             isAdmin()
-            && emailKey != adminEmail()
+            && !(emailKey in builtInAdminEmails())
             && request.resource.data.role == 'ADMINISTRADOR'
             && request.resource.data.slotId in ['admin_1', 'admin_2', 'admin_3']
             && existsAfter(/databases/$(database)/documents/admin_slots/$(request.resource.data.slotId))
             && getAfter(/databases/$(database)/documents/admin_slots/$(request.resource.data.slotId)).data.email == emailKey
           ) || (
             isAdmin()
-            && emailKey != adminEmail()
+            && !(emailKey in builtInAdminEmails())
             && request.resource.data.role == 'CAPTURISTA'
             && request.resource.data.slotId in ['1', '2', '3', '4', '5']
             && existsAfter(/databases/$(database)/documents/capturista_slots/$(request.resource.data.slotId))
@@ -217,12 +222,12 @@ service cloud.firestore {
         );
 
       // Update:
-      // - Admins can update metadata on non-primary accounts while preserving role/slot invariants.
+      // - Admins can update metadata on non-built-in accounts while preserving role/slot invariants.
       // - Authorized user can update only their own session metadata (uid, displayName, photoUrl, lastActiveMillis) without elevating role.
       allow update: if isValidAuthorizedUser(request.resource.data, emailKey) && (
         (
           isAdmin()
-          && (isBootstrappedAdmin() || emailKey != adminEmail())
+          && (isBootstrappedAdmin() || !(emailKey in builtInAdminEmails()))
           && request.resource.data.email == resource.data.email
           && request.resource.data.role == resource.data.role
           && request.resource.data.slotId == resource.data.slotId
@@ -234,8 +239,8 @@ service cloud.firestore {
         )
       );
 
-      // Delete: Any Admin can revoke a Capturista or an additional Admin (excluding self and the primary Admin).
-      allow delete: if isAdmin() && emailKey != adminEmail() && emailKey != authEmail();
+      // Delete: Any Admin can revoke a Capturista or an additional Admin (excluding self and built-in Admins).
+      allow delete: if isAdmin() && !(emailKey in builtInAdminEmails()) && emailKey != authEmail();
     }
 
     // =========================================================================
